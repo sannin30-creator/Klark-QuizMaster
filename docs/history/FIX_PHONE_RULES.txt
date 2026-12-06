@@ -1,0 +1,8 @@
+Исправление сборки Klark.QuizMaster v10.12-phone-speed
+
+Исправлено backend/src/game/mod.rs:
+- добавлен вариант GameState::PhoneRules в enum GameState;
+- существующая логика перехода GameState::PhoneRules сохранена.
+
+Причина ошибки:
+error[E0599]: no variant, associated function, or constant named `PhoneRules` found for enum `GameState`

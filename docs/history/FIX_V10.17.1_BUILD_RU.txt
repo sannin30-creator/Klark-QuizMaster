@@ -1,0 +1,2 @@
+V10.17.1 BUILD FIX
+Fixed backend/src/types.rs: added AnswerRevealMode enum with all/progressive variants and default all.
