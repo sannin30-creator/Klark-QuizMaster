@@ -1,1 +1,337 @@
+@import "./dark.css";
+@import "./light.css";
 
+:root {
+  line-height: 1.5;
+  font-weight: 400;
+
+  color-scheme: light dark;
+}
+
+* {
+  font-family: Avenir, Helvetica, Arial, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+}
+
+*::-webkit-scrollbar {
+  background-color: var(--surface);
+  max-width: 8px;
+  max-height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 0.5rem;
+}
+
+#app {
+  height: 100vh;
+  overflow: hidden;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: var(--app-background);
+  color: var(--text-default);
+}
+
+p {
+  line-height: 1.5;
+}
+
+.btn-row {
+  display: flex;
+  gap: 1rem;
+}
+
+.btn-row--fill .btn,
+.btn-row--fill .btn--icon,
+.btn-row--fill .btn--icon-only {
+  flex: auto;
+}
+
+.btn {
+  min-height: 2.8rem;
+  padding: .72rem 1rem;
+  border-radius: .72rem;
+
+  font-size: var(--btn-font-size);
+  font-weight: 650;
+  letter-spacing: .01em;
+
+  border: 1px solid color-mix(in srgb, var(--btn-border-color) 85%, white 15%);
+
+  color: var(--btn-text);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--btn-background) 92%, white 8%), var(--btn-background));
+  box-shadow: 0 2px 5px rgba(0,0,0,.10), inset 0 1px 0 rgba(255,255,255,.10);
+
+  transition:
+    background-color 0.18s ease,
+    transform 0.12s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+
+  text-decoration: none;
+}
+
+.btn--l {
+  text-align: left;
+}
+
+.btn--surface {
+  background-color: var(--btn-surface-background);
+}
+
+.btn--surface:disabled {
+  background-color: var(--btn-surface-disabled);
+}
+
+.btn--small {
+  padding: 0.5rem 1rem;
+  font-size: var(--btn-small-font-size);
+  border-radius: 0.25rem;
+}
+
+.btn--sm {
+  padding: 0.5rem 1rem;
+}
+
+.btn:hover {
+  background-color: var(--btn-hover-background);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--btn-border-color));
+  box-shadow: 0 5px 14px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.12);
+  transform: translateY(-1px);
+}
+
+.btn:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  outline-offset: 2px;
+}
+
+
+.btn:disabled {
+  background-color: var(--btn-disabled);
+  cursor: not-allowed;
+  color: var(--btn-disabled-text);
+  box-shadow: none;
+  opacity: .72;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px) scale(.98);
+  box-shadow: 0 1px 3px rgba(0,0,0,.12);
+}
+
+/* Icon specific button styling */
+.btn--icon > img,
+.btn--icon > svg,
+.btn--icon-only > img,
+.btn--icon-only > svg {
+  display: inline-block;
+  vertical-align: middle;
+
+  width: var(--btn-icon-width);
+  height: var(--btn-icon-height);
+  margin-right: var(--btn-icon-gap);
+
+  fill: var(--btn-icon-fill);
+}
+
+.btn--icon:disabled,
+.btn--icon-only:disabled {
+  color: var(--btn-icon-disabled-text);
+}
+.btn--icon:disabled > img,
+.btn--icon:disabled > svg,
+.btn--icon-only:disabled > img,
+.btn--icon-only:disabled > svg {
+  fill: var(--btn-icon-disabled-fill);
+}
+
+.btn--icon.btn--small > img,
+.btn--icon.btn--small > svg,
+.btn--icon-only.btn--small > img,
+.btn--icon-only.btn--small > svg {
+  width: var(--btn-small-icon-width);
+  height: var(--btn-small-icon-height);
+}
+
+/* Styling for buttons with only icons */
+.btn--icon-only > img {
+  margin-right: 0;
+}
+
+.btn--icon-only > svg {
+  margin-right: 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--surface-light);
+}
+
+td {
+  background-color: var(--surface);
+  border: 1px solid var(--surface-light);
+  padding: 1rem;
+}
+
+th {
+  background-color: var(--surface);
+  border: 1px solid var(--surface-light);
+  padding: 1rem;
+}
+
+th:first-child {
+  text-align: left;
+}
+
+.page {
+  position: relative;
+
+  display: flex;
+  flex-flow: column;
+}
+
+.page--middle {
+  align-items: center;
+}
+
+.page--center {
+  align-items: center;
+  justify-content: center;
+}
+
+.page--overflow {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+
+/*
+  Wrapper for centered floating content providing
+  a dark background and backdrop filter
+*/
+/* Shadow of the text of the game screens: set in the visual theme ("Цвет" → "Тень текста") */
+.projector.theme-active,
+.content.theme-active,
+.video-question-overlay.theme-active,
+.operator-results-stage,
+.visual-editor-canvas {
+  text-shadow: var(--quiz-theme-text-shadow, none);
+}
+
+/* Tables and answer cards have their own background: the shadow of the text is not put there */
+.projector.theme-active table,
+.content.theme-active table,
+.operator-results-stage table,
+.visual-editor-canvas table,
+.projector.theme-active .projector-answer,
+.visual-editor-canvas .projector-answer {
+  text-shadow: none;
+}
+
+.floating-wrapper {
+  z-index: 2;
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  overflow: auto;
+  /* free room at the bottom: the general volume slider is pinned to the bottom-left corner */
+  padding-bottom: 4rem;
+}
+
+.field {
+  display: block;
+  border-radius: 0.55rem;
+}
+
+.field__name {
+  font-weight: bold;
+  color: var(--field-name);
+}
+
+.field__desc {
+  color: var(--field-desc);
+  margin-bottom: 0.25rem;
+}
+
+.section {
+  display: flex;
+  flex-flow: column;
+  border: 1px solid #444;
+  padding: 1rem;
+  border-radius: 0.25rem;
+}
+
+.section__title {
+  color: var(--section-title);
+  margin-bottom: 0.25rem;
+}
+
+.section__desc {
+  margin-bottom: 0.5rem;
+}
+
+.section__values {
+  display: flex;
+  flex-flow: column;
+  gap: 0.5rem;
+}
+
+.input {
+  display: block;
+  margin-top: 0.25rem;
+  width: 100%;
+  padding: 0.5rem;
+  border: none;
+  background-color: var(--surface-light);
+  border-radius: 0.25rem;
+  margin-top: 0.5rem;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--text-default);
+}
+
+/*
+  Light performance mode (weak computers). Every animation, theme layer, video
+  and screen stays; only GPU-expensive effects that add little are switched off.
+  Enabled automatically on weak PCs or manually with the ⚡ button (see perfMode.ts).
+*/
+html.perf-lite *,
+html.perf-lite *::before,
+html.perf-lite *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.perf-lite .theme-decoration.glow {
+  animation: none !important;
+  filter: none !important;
+}
