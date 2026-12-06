@@ -1,0 +1,558 @@
+<!-- v1.9: team game "Угадай мелодию" (without phones). The operator plays the melody and presses the button of the team that
+     answered first, then says whether the answer is right. The projector window shows the game for the room. -->
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { v4 } from "uuid";
+  import Back from "$assets/icons/back.svg?component";
+  import Import from "$assets/icons/import.svg?component";
+  import stateContext from "$lib/context/state";
+  import QRCode from "qrcode";
+  import { getNetworkInfo } from "$lib/api/http";
+  import { acceptUpload } from "$lib/utils/file";
+  import { MelodyRoomHost, makeRoomCode, type PhoneToHost, type PhoneView } from "$lib/utils/melodyRoom";
+  import { songMatches } from "$lib/utils/melodyGuess";
+  import { MelodyEngine, type MelodyState } from "$lib/utils/melodyEngine";
+  import { loadMelodyBlob, type MelodyPack } from "$lib/utils/melodyFormat";
+  import { MELODY_CHANNEL, buildProjectorState } from "$lib/utils/melodyProjector";
+  import { moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
+  import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, type VisualTheme } from "$lib/visualTheme";
+  import { imageStore } from "$stores/imageStore";
+  import { mediaStore } from "$stores/mediaStore";
+  import { confirmDialog, errorDialog } from "$stores/dialogStore.svelte.ts";
+  import { recordError } from "$stores/errorLogStore";
+
+  const appState = stateContext.get();
+  const MAX_TEAMS = 10;
+
+  // Phone mode: the players join from their phones, the rules are the same.
+  interface Props { phones?: boolean }
+  let { phones = false }: Props = $props();
+  const MAX_PHONES = 30;
+  const ANSWER_SECONDS = 15;
+  const room = makeRoomCode();
+  let roomHost: MelodyRoomHost | null = null;
+  let roomMessage = $state("Открываем комнату…");
+  let roomOnline = $state(false);
+  let lobbyPlayers = $state<{ id: number; name: string; online: boolean }[]>([]);
+  let joinUrl = $state("");
+  let qr = $state("");
+  let netStatus = $state("Определяем адрес компьютера в локальной сети…");
+  let answerText = $state("");
+  let answeringSince = 0;
+  let answerLeft = $state(ANSWER_SECONDS);
+
+  // ---- setup -------------------------------------------------------------------------------------------------------
+  let pack = $state<MelodyPack | null>(null);
+  let teams = $state<{ id: string; name: string }[]>([{ id: v4(), name: "Команда 1" }, { id: v4(), name: "Команда 2" }]);
+  const themes: VisualTheme[] = [...builtInThemes(), ...readSavedThemes()];
+  let themeId = $state("");
+  let autoNext = $state(false);
+
+  // ---- game --------------------------------------------------------------------------------------------------------
+  let engine: MelodyEngine | null = null;
+  let view = $state<MelodyState | null>(null);
+  let channel: BroadcastChannel | null = null;
+  let projectorTheme: VisualTheme | null = null;
+  let themeDirty = true;
+  let audio: HTMLAudioElement | null = null;
+  let audioUrl: string | null = null;
+  let coverUrl: string | null = null;
+  let lastPhase: MelodyState["phase"] | null = null;
+  let lastTick = performance.now();
+  let revealStartedAt = 0;
+  let timerId: ReturnType<typeof setInterval> | null = null;
+  let revealLeft = $state(0);
+  // The common volume slider of the program (bottom-left corner) also controls the melody
+  let gameVolume = 1;
+  function readVolume() {
+    try { const saved = Number(localStorage.getItem("klark-quizmaster-game-volume")); if (Number.isFinite(saved)) gameVolume = Math.max(0, Math.min(1, saved)); } catch { /* storage is not available */ }
+  }
+  const onVolume = () => { readVolume(); if (audio) audio.volume = gameVolume; };
+
+  const playable = $derived(pack ? pack.songs.filter((song) => !!song.audio && song.title.trim()).length : 0);
+  const rounds = $derived(pack ? Math.max(1, Math.min(pack.rounds, playable)) : 0);
+  const namedPlayers = $derived(lobbyPlayers.filter((item) => item.name));
+  const buzzedTeam = $derived(view?.teams.find((team) => team.id === view?.buzzedTeamId) ?? null);
+  const ranking = $derived(view ? [...view.teams].sort((a, b) => b.score - a.score) : []);
+  const remaining = $derived(view ? Math.max(0, Math.ceil(view.guessTime - view.elapsed)) : 0);
+
+  onMount(() => {
+    readVolume();
+    window.addEventListener("klark-game-volume-changed", onVolume);
+    channel = new BroadcastChannel(MELODY_CHANNEL);
+    channel.onmessage = (event) => {
+      if (event.data?.type === "state-request") { themeDirty = true; broadcast(); }
+    };
+    timerId = setInterval(onTick, 100);
+    if (phones) {
+      roomHost = new MelodyRoomHost(room, {
+        onJoin: (id) => { const known = lobbyPlayers.find((item) => item.id === id); if (known) known.online = true; else lobbyPlayers = [...lobbyPlayers, { id, name: "", online: true }]; },
+        onLeave: (id) => { const known = lobbyPlayers.find((item) => item.id === id); if (known) known.online = false; },
+        onMessage: onPhoneMessage,
+        onStatus: (connected, text) => { roomOnline = connected; roomMessage = text; }
+      });
+      roomHost.connect();
+      void prepareJoinInfo();
+    }
+  });
+
+  onDestroy(() => {
+    if (timerId) clearInterval(timerId);
+    roomHost?.close();
+    window.removeEventListener("klark-game-volume-changed", onVolume);
+    stopAudio();
+    releaseCover();
+    channel?.postMessage({ type: "state", state: null, theme: null });
+    channel?.close();
+  });
+
+  // ---- setup actions -----------------------------------------------------------------------------------------------
+
+  async function openPack() {
+    const file = await acceptUpload(".quizler");
+    if (!file) return;
+    try {
+      pack = await loadMelodyBlob(file);
+    } catch (error) {
+      recordError("Не удалось открыть пак мелодий для игры", error, { fileName: file.name });
+      errorDialog("Не удалось открыть пак", error instanceof Error ? error.message : "Файл повреждён или имеет неверный формат");
+    }
+  }
+
+  function addTeam() {
+    if (teams.length >= MAX_TEAMS) return;
+    teams = [...teams, { id: v4(), name: `Команда ${teams.length + 1}` }];
+  }
+
+  function removeTeam(id: string) {
+    if (teams.length <= 2) return;
+    teams = teams.filter((team) => team.id !== id);
+  }
+
+  function setupProblem(): string | null {
+    if (!pack) return "Сначала откройте пак мелодий.";
+    if (playable === 0) return "В паке нет ни одной мелодии с названием и аудио.";
+    if (phones) return namedPlayers.length === 0 ? "Пока никто не подключился. Попросите участников отсканировать QR-код и ввести имя." : null;
+    const names = teams.map((team) => team.name.trim());
+    if (names.some((name) => !name)) return "У каждой команды должно быть название.";
+    if (new Set(names.map((name) => name.toLowerCase())).size !== names.length) return "Названия команд должны быть разными.";
+    return null;
+  }
+
+  async function startGame() {
+    const problem = setupProblem();
+    if (problem || !pack) { errorDialog("Нельзя начать игру", problem ?? ""); return; }
+    try {
+      const chosen = themes.find((theme) => theme.id === themeId) ?? null;
+      projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null;
+      themeDirty = true;
+      const players = phones ? namedPlayers.map((item) => ({ id: String(item.id), name: item.name })) : teams.map((team) => ({ id: team.id, name: team.name.trim() }));
+      engine = new MelodyEngine(pack, players);
+      engine.start();
+      window.dispatchEvent(new Event("klark-menu-music-stop"));
+      lastPhase = null;
+      openProjector();
+      refresh();
+    } catch (error) {
+      recordError("Не удалось начать игру «Угадай мелодию»", error, {});
+      errorDialog("Не удалось начать игру", error instanceof Error ? error.message : "Неизвестная ошибка");
+    }
+  }
+
+  function openProjector() {
+    const url = `${window.location.origin}${window.location.pathname}?projector=melody`;
+    const opened = openOrFocusProjector(url);
+    if (!opened) { errorDialog("Не удалось открыть проектор", "Разрешите всплывающие окна для Klark.QuizMaster."); return; }
+    if (opened.created) void moveToSecondScreen(opened.win);
+    themeDirty = true;
+    setTimeout(broadcast, 600);
+  }
+
+  // ---- game actions ------------------------------------------------------------------------------------------------
+
+  function refresh() {
+    if (!engine) return;
+    const next = engine.snapshot();
+    syncAudio(next);
+    if (next.phase === "reveal" && lastPhase !== "reveal") { revealStartedAt = performance.now(); prepareCover(next); }
+    if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = ANSWER_SECONDS; answerText = ""; }
+    lastPhase = next.phase;
+    view = next;
+    broadcast();
+  }
+
+  function broadcast() {
+    if (!channel) return;
+    if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
+    const message: Record<string, unknown> = { type: "state", state: buildProjectorState(view, pack.name, coverUrl) };
+    if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
+    channel.postMessage(message);
+    broadcastPhones();
+  }
+
+  function onTick() {
+    const now = performance.now();
+    const dt = (now - lastTick) / 1000;
+    lastTick = now;
+    if (!engine || !view) return;
+    if (view.phase === "playing") {
+      const before = view.phase;
+      engine.tick(dt);
+      const next = engine.snapshot();
+      // update the screen about 4 times a second, and at once when the melody ends
+      if (next.phase !== before || Math.floor(next.elapsed * 4) !== Math.floor(view.elapsed * 4)) refresh();
+    } else if (view.phase === "answering" && phones) {
+      // A player has a limited time to type; when it is over the answer is wrong.
+      const left = Math.max(0, Math.ceil(ANSWER_SECONDS - (now - answeringSince) / 1000));
+      if (left !== answerLeft) { answerLeft = left; broadcastPhones(); }
+      if (left <= 0) judge(false);
+    } else if (view.phase === "reveal") {
+      const left = Math.max(0, (pack?.reveal_time ?? 10) - (now - revealStartedAt) / 1000);
+      revealLeft = Math.ceil(left);
+      if (autoNext && left <= 0) next();
+    }
+  }
+
+  function play() { engine?.play(); refresh(); }
+  function buzz(teamId: string) { if (engine?.buzz(teamId)) refresh(); }
+  function judge(correct: boolean) { engine?.judge(correct); refresh(); }
+  function togglePause() { if (engine && view) { engine.pause(!view.paused); refresh(); } }
+  function skip() { engine?.skip(); refresh(); }
+  function next() { engine?.nextRound(); refresh(); }
+  function adjust(teamId: string, delta: number) { engine?.adjust(teamId, delta); refresh(); }
+
+  async function stopGame() {
+    const ok = await confirmDialog("Закончить игру", "Игра будет остановлена, результаты пропадут. Продолжить?");
+    if (!ok) return;
+    resetGame();
+  }
+
+  function resetGame() {
+    window.dispatchEvent(new Event("klark-menu-music-start"));
+    engine = null;
+    view = null;
+    lastPhase = null;
+    stopAudio();
+    releaseCover();
+    broadcast();
+  }
+
+  // ---- sound (it plays in the operator window) -----------------------------------------------------------------------
+
+  function stopAudio() {
+    if (audio) { audio.pause(); audio.src = ""; audio = null; }
+    if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+  }
+
+  function prepareAudio(state: MelodyState) {
+    stopAudio();
+    const media = $mediaStore.find((item) => item.uuid === state.song?.audio);
+    if (!media) { errorDialog("Нет аудиофайла", `Для мелодии «${state.song?.title ?? ""}» не найден аудиофайл.`); return; }
+    audioUrl = URL.createObjectURL(media.blob);
+    audio = new Audio(audioUrl);
+    audio.preload = "auto";
+    audio.volume = gameVolume;
+  }
+
+  function syncAudio(state: MelodyState) {
+    if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
+    if (!audio) return;
+    if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
+    const shouldPlay = (state.phase === "playing" && !state.paused) || (state.phase === "reveal" && lastPhase !== "reveal");
+    if (shouldPlay) {
+      audio.play().catch(() => errorDialog("Звук не запустился", "Браузер не разрешил воспроизведение. Нажмите «Пауза» и затем «Продолжить»."));
+    } else if (state.phase === "answering" || state.paused || state.phase === "finished" || state.phase === "lobby") {
+      audio.pause();
+    }
+    if (state.phase === "ready" && lastPhase === "reveal") { /* the old audio was replaced above */ }
+  }
+
+  function releaseCover() {
+    if (coverUrl) { URL.revokeObjectURL(coverUrl); coverUrl = null; }
+  }
+
+  function prepareCover(state: MelodyState) {
+    releaseCover();
+    const cover = $imageStore.find((item) => item.uuid === state.song?.cover);
+    if (cover) coverUrl = URL.createObjectURL(cover.blob);
+  }
+
+  // ---- phones ------------------------------------------------------------------------------------------------------
+
+  async function prepareJoinInfo() {
+    try {
+      const info = await getNetworkInfo();
+      const host = info.addresses[0];
+      if (!host) { netStatus = "Не удалось определить IP-адрес компьютера. Подключите компьютер к Wi‑Fi или включите «Мобильную точку доступа» Windows и нажмите «Найти сеть снова»."; return; }
+      const port = info.port === 80 ? "" : `:${info.port}`;
+      joinUrl = `http://${host}${port}/?melody=${room}`;
+      qr = await QRCode.toDataURL(joinUrl, { width: 260, margin: 2, errorCorrectionLevel: "M" });
+      netStatus = info.addresses.length > 1 ? "✓ Найдено несколько сетевых адресов, выбран первый" : "✓ Локальная сеть найдена";
+    } catch (error) {
+      recordError("Не удалось определить сеть для игры с телефонами", error, {});
+      netStatus = "Не удалось определить локальную сеть. Проверьте подключение компьютера.";
+    }
+  }
+
+  function playerById(id: number) { return lobbyPlayers.find((item) => item.id === id); }
+
+  function onPhoneMessage(id: number, data: PhoneToHost) {
+    const entry = playerById(id);
+    if (!entry) return;
+    if (data.t === "join") {
+      const name = String(data.name ?? "").trim().slice(0, 24);
+      if (!name) { roomHost?.send(id, { t: "rejected", reason: "Введите имя" }); return; }
+      if (lobbyPlayers.some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) { roomHost?.send(id, { t: "rejected", reason: "Это имя уже занято, выберите другое" }); return; }
+      entry.name = name;
+      roomHost?.send(id, { t: "joined" });
+      if (engine) { engine.addTeam({ id: String(id), name }); refresh(); } else broadcastPhones();
+      return;
+    }
+    if (!engine || !entry.name) return;
+    if (data.t === "buzz") {
+      if (engine.buzz(String(id))) refresh();
+    } else if (data.t === "answer" && view?.phase === "answering" && view.buzzedTeamId === String(id) && view.song) {
+      answerText = String(data.text ?? "").slice(0, 100);
+      judge(songMatches(answerText, view.song));
+    }
+  }
+
+  function kick(id: number) {
+    roomHost?.send(id, { t: "kicked" });
+    lobbyPlayers = lobbyPlayers.filter((item) => item.id !== id);
+    if (engine) { engine.removeTeam(String(id)); refresh(); }
+  }
+
+  function phoneView(state: MelodyState): PhoneView {
+    const idOf = (teamId: string | null) => (teamId === null ? null : Number(teamId));
+    const nameOf = (teamId: string | null) => state.teams.find((team) => team.id === teamId)?.name ?? null;
+    return {
+      t: "state",
+      packName: pack?.name ?? "",
+      phase: state.phase,
+      round: state.round,
+      total: state.total,
+      remaining: Math.max(0, Math.ceil(state.guessTime - state.elapsed)),
+      paused: state.paused,
+      maskedTitle: state.maskedTitle,
+      artistHint: state.artistHint,
+      textHint: state.textHint,
+      buzzedId: idOf(state.buzzedTeamId),
+      buzzedName: nameOf(state.buzzedTeamId),
+      answerLeft: state.phase === "answering" ? answerLeft : null,
+      players: state.teams.map((team) => ({ id: Number(team.id), name: team.name, score: team.score, out: team.out })),
+      reveal: state.phase === "reveal" && state.song ? { title: state.song.title, artist: state.song.artist, year: state.song.year } : null,
+      result: state.result ? { kind: state.result.kind, winnerId: idOf(state.result.teamId), winnerName: nameOf(state.result.teamId), points: state.result.points } : null
+    };
+  }
+
+  function broadcastPhones() {
+    if (!phones || !roomHost) return;
+    if (!view) { for (const item of lobbyPlayers) if (item.name) roomHost.send(item.id, { t: "joined" }); return; }
+    roomHost.send("all", phoneView(view));
+  }
+
+  // ---- keyboard ----------------------------------------------------------------------------------------------------
+
+  function onKeydown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+    if (!view) return;
+    if (!phones && view.phase === "playing" && /^[1-9]$/.test(event.key)) {
+      const team = view.teams[Number(event.key) - 1];
+      if (team) { event.preventDefault(); buzz(team.id); }
+    } else if (view.phase === "answering") {
+      if (event.key === "Enter") { event.preventDefault(); judge(true); }
+      else if (event.key === "Backspace" || event.key === "Delete") { event.preventDefault(); judge(false); }
+    } else if (event.key === " " && (view.phase === "ready")) { event.preventDefault(); play(); }
+  }
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<main class="mt">
+  <header class="mt-top">
+    <button class="btn btn--icon" onclick={appState.setHome}><Back /><span>В главное меню</span></button>
+    {#if view}
+      <button class="btn" onclick={openProjector}>🖥 Включить экран</button>
+      <button class="btn" onclick={stopGame}>⏹ Закончить игру</button>
+    {/if}
+  </header>
+
+  {#if !view}
+    <!-- SETUP -->
+    <section class="card">
+      <h1>{phones ? "▶ Игра с телефонами «Угадай мелодию»" : "👑 Командная игра «Угадай мелодию»"}</h1>
+      {#if phones}
+        <p class="hint">Участники подключаются со своих телефонов, жмут кнопку «Я ЗНАЮ!» и печатают ответ. Программа сама проверяет ответ (мелкие опечатки допускаются): вы только запускаете мелодии. Интернет не нужен, нужна общая Wi‑Fi сеть.</p>
+      {:else}
+        <p class="hint">Вы запускаете мелодию, а команды жмут кнопку в своём углу стола. Вы нажимаете кнопку команды, которая ответила первой, и говорите, верный ли ответ.</p>
+      {/if}
+
+      <div class="row">
+        <button class="btn btn--icon" onclick={openPack}><Import /><span>Открыть пак мелодий</span></button>
+        {#if pack}<span class="packinfo"><b>{pack.name}</b> · мелодий в паке: {playable} · в игре: {rounds} · {pack.guess_time} сек. на мелодию</span>{:else}<span class="hint">Пак создаётся в разделе «Создать пак мелодий».</span>{/if}
+      </div>
+
+      {#if phones}
+        <h2>Подключение телефонов</h2>
+        <div class="join">
+          {#if qr}<img class="qr" src={qr} alt="QR-код для подключения" />{:else}<div class="qr qr--empty">Определяем сеть…</div>{/if}
+          <div class="join__text">
+            <p class="hint">Участники сканируют QR-код камерой телефона, вводят имя и жмут «Войти в игру».</p>
+            {#if joinUrl}<code class="url">{joinUrl}</code>{/if}
+            <p>Код игры: <b class="code">{room}</b></p>
+            <p class="hint">{netStatus}</p>
+            <p class="hint" class:warn={!roomOnline}>{roomOnline ? "✓ Комната открыта" : roomMessage}</p>
+            <button class="btn" onclick={prepareJoinInfo}>Найти сеть снова</button>
+          </div>
+        </div>
+        <h2>Подключились: {namedPlayers.length} из {MAX_PHONES}</h2>
+        {#if namedPlayers.length === 0}<p class="hint">Пока никого нет.</p>{/if}
+        <div class="teams">
+          {#each namedPlayers as item (item.id)}
+            <div class="team-row"><span class="num">{item.online ? "🟢" : "⚪"}</span><span>{item.name}</span><button class="mini" onclick={() => kick(item.id)} title="Удалить участника">✕</button></div>
+          {/each}
+        </div>
+      {:else}
+      <h2>Команды</h2>
+      <div class="teams">
+        {#each teams as team, index (team.id)}
+          <div class="team-row">
+            <span class="num">{index + 1}</span>
+            <input class="input" maxlength="30" bind:value={team.name} />
+            <button class="mini" onclick={() => removeTeam(team.id)} disabled={teams.length <= 2} title="Удалить команду">✕</button>
+          </div>
+        {/each}
+      </div>
+      <button class="btn" onclick={addTeam} disabled={teams.length >= MAX_TEAMS}>＋ Добавить команду</button>
+      {/if}
+
+      <h2>Оформление</h2>
+      <label class="field"><span>Визуальная тема экрана</span>
+        <select class="input" bind:value={themeId}>
+          <option value="">Без темы (стандартный вид)</option>
+          {#each themes as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
+
+      <div class="row"><button class="btn btn--primary start" onclick={startGame} disabled={!pack || (phones && namedPlayers.length === 0)}>▶ Начать игру</button></div>
+    </section>
+
+  {:else if view.phase === "finished"}
+    <section class="card">
+      <h1>🏆 Игра завершена</h1>
+      <ol class="final">{#each ranking as team, index (team.id)}<li><span>{index + 1}.</span><b>{team.name}</b><strong>{team.score}</strong></li>{/each}</ol>
+      <div class="row">
+        <button class="btn" onclick={resetGame}>Играть заново</button>
+        <button class="btn" onclick={appState.setHome}>В главное меню</button>
+      </div>
+    </section>
+
+  {:else}
+    <!-- GAME -->
+    <section class="card game">
+      <div class="status">
+        <b>Мелодия {view.round + 1} из {view.total}</b>
+        <span class="phase">
+          {#if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
+        </span>
+      </div>
+
+      {#if view.song && view.phase !== "reveal"}
+        <div class="secret" title="Это видите только вы">🤫 Ответ: <b>{view.song.title}</b>{#if view.song.artist.trim()} · {view.song.artist}{/if}{#if view.song.extra_answers.length} <small>(также: {view.song.extra_answers.join("; ")})</small>{/if}</div>
+      {/if}
+
+      {#if view.phase === "playing" || view.phase === "answering"}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
+
+      {#if view.phase === "ready"}
+        <button class="btn btn--primary big" onclick={play}>▶ Запустить мелодию</button>
+      {:else if view.phase === "answering" && buzzedTeam}
+        <div class="judge">
+          <p>🔔 Отвечает: <b>{buzzedTeam.name}</b>{phones ? ` · осталось ${answerLeft} сек.` : ""}</p>
+          {#if phones}<p class="hint">Ответ проверяется автоматически, когда игрок его отправит. Если нужно решить самому, нажмите кнопку.</p>{/if}
+          <div class="row">
+            <button class="btn btn--primary big ok" onclick={() => judge(true)}>✓ Верно (Enter)</button>
+            <button class="btn big no" onclick={() => judge(false)}>✗ Неверно (Backspace)</button>
+          </div>
+        </div>
+      {:else if view.phase === "reveal"}
+        <div class="reveal">
+          <h2>{view.song?.title}</h2>
+          <p>{view.song?.artist}{view.song?.year ? ` · ${view.song.year}` : ""}</p>
+          <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
+          <button class="btn btn--primary big" onclick={next}>{view.round + 1 >= view.total ? "🏁 К итогам" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
+        </div>
+      {/if}
+
+      {#if view.phase === "playing" || view.phase === "answering" || view.phase === "ready"}
+        <div class="row">
+          {#if view.phase === "playing"}<button class="btn" onclick={togglePause}>{view.paused ? "▶ Продолжить" : "⏸ Пауза"}</button>{/if}
+          <button class="btn" onclick={skip}>⏭ Пропустить мелодию</button>
+        </div>
+      {/if}
+
+      <h2>{phones ? "Игроки" : "Команды"} {view.phase === "playing" ? (phones ? "— жмут кнопки на телефонах" : "— нажмите кнопку той, что ответила первой (клавиши 1–9)") : ""}</h2>
+      <div class="team-grid">
+        {#each view.teams as team, index (team.id)}
+          <div class="team" class:team--out={team.out} class:team--buzz={team.id === view?.buzzedTeamId}>
+            <button class="team-button" onclick={() => buzz(team.id)} disabled={phones || view?.phase !== "playing" || team.out}>
+              <span class="key">{index + 1}</span>
+              <span class="name">{team.name}</span>
+              {#if team.out}<small>выбыла из этой мелодии</small>{/if}
+            </button>
+            <div class="score"><button class="mini" onclick={() => adjust(team.id, -1)}>−</button><b>{team.score}</b><button class="mini" onclick={() => adjust(team.id, 1)}>＋</button>{#if phones}<button class="mini" onclick={() => kick(Number(team.id))} title="Удалить игрока">✕</button>{/if}</div>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
+</main>
+
+<style>
+  .mt { height: 100%; overflow-y: auto; padding: 1rem 1rem 5rem; box-sizing: border-box; display: grid; gap: 1rem; align-content: start; }
+  .mt-top { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+  .card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 0.8rem; padding: 1.2rem; display: grid; gap: 0.9rem; max-width: 70rem; width: 100%; margin: 0 auto; box-sizing: border-box; }
+  h1, h2 { margin: 0; }
+  .hint { margin: 0; opacity: 0.75; line-height: 1.45; }
+  .row { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; }
+  .packinfo { opacity: 0.9; }
+  .teams { display: grid; gap: 0.5rem; max-width: 30rem; }
+  .team-row { display: grid; grid-template-columns: 2rem 1fr 2.2rem; gap: 0.5rem; align-items: center; }
+  .num { opacity: 0.6; text-align: center; }
+  .field { display: grid; gap: 0.3rem; max-width: 30rem; }
+  .check { display: flex; gap: 0.5rem; cursor: pointer; }
+  .mini { width: 2.2rem; height: 2.2rem; border: 1px solid var(--surface-light); border-radius: 0.5rem; background: var(--app-background); color: inherit; cursor: pointer; }
+  .mini:disabled { opacity: 0.35; cursor: default; }
+  .start, .big { padding: 0.9rem 1.6rem; font-size: 1.15rem; }
+  .status { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: 1.1rem; }
+  .phase { opacity: 0.85; }
+  .secret { padding: 0.6rem 0.9rem; border-radius: 0.6rem; background: var(--app-background); border: 1px dashed var(--surface-light); }
+  .bar { height: 0.7rem; border-radius: 1rem; background: var(--app-background); overflow: hidden; }
+  .bar__fill { height: 100%; background: var(--primary); transition: width 0.2s linear; }
+  .judge { display: grid; gap: 0.6rem; }
+  .judge p { margin: 0; font-size: 1.4rem; }
+  .ok { background: #2e9d57; }
+  .no { background: #c0443c; color: #fff; }
+  .reveal { display: grid; gap: 0.5rem; }
+  .reveal p { margin: 0; }
+  .team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.8rem; }
+  .team { display: grid; gap: 0.4rem; padding: 0.6rem; border-radius: 0.8rem; border: 1px solid var(--surface-light); background: var(--app-background); }
+  .team--out { opacity: 0.45; }
+  .team--buzz { outline: 3px solid var(--primary); }
+  .team-button { display: grid; gap: 0.2rem; padding: 0.9rem; border-radius: 0.6rem; border: none; background: var(--primary); color: #fff; cursor: pointer; font-size: 1.1rem; text-align: center; }
+  .team-button:disabled { background: var(--surface-light); cursor: default; opacity: 0.7; }
+  .key { opacity: 0.8; font-size: 0.9rem; }
+  .name { font-weight: 700; overflow-wrap: anywhere; }
+  .score { display: flex; justify-content: center; align-items: center; gap: 0.8rem; font-size: 1.4rem; }
+  .final { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+  .final li { display: grid; grid-template-columns: 3rem 1fr auto; gap: 1rem; padding: 0.7rem 1rem; border-radius: 0.6rem; background: var(--app-background); font-size: 1.3rem; }
+  .join { display: flex; gap: 1.2rem; flex-wrap: wrap; align-items: center; }
+  .qr { width: 15rem; height: 15rem; border-radius: 0.8rem; background: #fff; }
+  .qr--empty { display: grid; place-items: center; color: #333; text-align: center; padding: 1rem; box-sizing: border-box; }
+  .join__text { display: grid; gap: 0.5rem; max-width: 30rem; }
+  .url { word-break: break-all; padding: 0.4rem 0.6rem; border-radius: 0.5rem; background: var(--app-background); }
+  .code { font-size: 1.6rem; letter-spacing: 0.2em; }
+  .warn { color: #ffb4a8; }
+</style>
