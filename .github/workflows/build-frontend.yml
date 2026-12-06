@@ -16,6 +16,23 @@ jobs:
               with:
                   node-version: "24"
 
+            - name: Verify repository files
+              shell: bash
+              run: node scripts/check-files.mjs
+
+            - name: Fetch audio from the release "media-assets" (only if it is not in the repository)
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  if [ ! -f media/audio/time.mp3 ]; then
+                    if gh release download media-assets --repo "$GITHUB_REPOSITORY" --pattern audio.zip --dir "$RUNNER_TEMP"; then
+                      mkdir -p media/audio && unzip -o "$RUNNER_TEMP/audio.zip" -d media/audio
+                    else
+                      echo "Релиз media-assets с файлом audio.zip не найден"
+                    fi
+                  fi
+
             - name: setup pnpm and install dependencies
               uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
               with:

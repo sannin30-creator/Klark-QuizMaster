@@ -20,14 +20,31 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
+            - name: Fetch audio from the release "media-assets" (only if it is not in the repository)
+              shell: pwsh
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  if (-not (Test-Path "media/audio/time.mp3")) {
+                    gh release download media-assets --repo "$env:GITHUB_REPOSITORY" --pattern "audio.zip" --dir "$env:RUNNER_TEMP"
+                    if ($LASTEXITCODE -eq 0) { Expand-Archive -Path "$env:RUNNER_TEMP/audio.zip" -DestinationPath "media/audio" -Force }
+                    else { Write-Host "Релиз media-assets с файлом audio.zip не найден"; $global:LASTEXITCODE = 0 }
+                  }
+
             - name: Check audio files
               shell: bash
               run: |
-                  test -f "media/audio/time.mp3" || { echo "Нет media/audio/time.mp3. См. media/audio/README_ЗВУК.txt"; exit 1; }
+                  for f in "time.mp3" "Colorful-Flowers(chosic.com).mp3" "Transcendence-chosic.com_.mp3" "shagi-v-neizvedannoe-2-8224a9.mp3"; do
+                    test -f "media/audio/$f" || { echo "Нет media/audio/$f. См. media/audio/README_ЗВУК.txt"; exit 1; }
+                  done
 
             - uses: actions/setup-node@v6
               with:
                   node-version: "24"
+
+            - name: Verify repository files
+              shell: bash
+              run: node scripts/check-files.mjs
 
             - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
 
