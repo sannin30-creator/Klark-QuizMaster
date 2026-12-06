@@ -1,0 +1,24 @@
+[[permission]]
+identifier = "allow-open-projector-window"
+description = "Allows the application to open the dedicated projector window."
+commands.allow = ["open_projector_window"]
+
+[[permission]]
+identifier = "allow-close-projector-window"
+description = "Allows the application to close the dedicated projector window."
+commands.allow = ["close_projector_window"]
+
+[[permission]]
+identifier = "allow-open-print-window"
+description = "Allows the application to open the native print window."
+commands.allow = ["open_print_window"]
+
+[[permission]]
+identifier = "allow-set-projector-fullscreen"
+description = "Allows the operator to toggle fullscreen mode for the projector window."
+commands.allow = ["set_projector_fullscreen"]
+
+[[permission]]
+identifier = "allow-move-projector-to-secondary-monitor"
+description = "Allows the operator to move the projector to a secondary monitor and maximize it."
+commands.allow = ["move_projector_to_secondary_monitor"]

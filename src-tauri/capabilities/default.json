@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default permissions for the Klark.QuizMaster application windows.",
+  "windows": [
+    "main",
+    "team-projector",
+    "print-blanks"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-open-projector-window",
+    "allow-close-projector-window",
+    "allow-open-print-window",
+    "allow-set-projector-fullscreen",
+    "allow-move-projector-to-secondary-monitor"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:8787/*"
+    ]
+  }
+}

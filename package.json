@@ -1,0 +1,17 @@
+{
+  "name": "quizler",
+  "version": "1.6.0",
+  "description": "Real-time quiz application",
+  "repository": "https://github.com/jacobtread/Quizler.git",
+  "author": "Jacobtread <jacobtread@gmail.com>",
+  "license": "MIT",
+  "scripts": {
+    "backend": "cd backend && cargo run",
+    "frontend": "cd frontend && pnpm run dev",
+    "frontend:dist": "cd frontend && pnpm run dist",
+    "desktop:build": "pnpm --dir frontend install --no-frozen-lockfile && pnpm --dir frontend run dist && cd src-tauri && cargo tauri build",
+    "desktop:dev": "cd src-tauri && cargo tauri dev",
+    "notices:check": "node scripts/check-notices.mjs"
+  },
+  "packageManager": "pnpm@11.9.0+sha512.bd682d5d03fe525ef7c9fd6780c6884d1e756ac4c9c9fe00c538782824310dcf90e3ddc4f53835f06dfaebd5085e41855e0bcbb3b60de2ac5bbab89e5036f03b"
+}

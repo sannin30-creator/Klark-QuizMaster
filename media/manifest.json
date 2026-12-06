@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "Центральный каталог встроенных медиафайлов и базовых визуальных тем Klark.QuizMaster.",
+  "assets": [
+    {
+      "id": "menu.background",
+      "file": "audio/Colorful-Flowers(chosic.com).mp3",
+      "output": "Colorful-Flowers(chosic.com).mp3",
+      "type": "audio",
+      "used_for": "Фоновая музыка главного меню и лобби проектора"
+    },
+    {
+      "id": "editor.background",
+      "file": "audio/Transcendence-chosic.com_.mp3",
+      "output": "Transcendence-chosic.com_.mp3",
+      "type": "audio",
+      "used_for": "Фоновая музыка экранов создания игры и редактора визуальных тем"
+    },
+    {
+      "id": "game.pause",
+      "file": "audio/shagi-v-neizvedannoe-2-8224a9.mp3",
+      "output": "shagi-v-neizvedannoe-2-8224a9.mp3",
+      "type": "audio",
+      "used_for": "Музыка паузы во время игры"
+    },
+    {
+      "id": "game.timer",
+      "file": "audio/time.mp3",
+      "output": "time.mp3",
+      "type": "audio",
+      "used_for": "Звук таймера"
+    }
+  ],
+  "themes": [
+    {
+      "id": "builtin-classic",
+      "name": "Классическая",
+      "folder": "themes/classic",
+      "file": "themes/classic/theme.json"
+    },
+    {
+      "id": "builtin-cinema",
+      "name": "Кино",
+      "folder": "themes/cinema",
+      "file": "themes/cinema/theme.json"
+    },
+    {
+      "id": "builtin-music",
+      "name": "Музыка",
+      "folder": "themes/music",
+      "file": "themes/music/theme.json"
+    },
+    {
+      "id": "builtin-space",
+      "name": "Космос",
+      "folder": "themes/space",
+      "file": "themes/space/theme.json"
+    },
+    {
+      "id": "builtin-sport",
+      "name": "Спорт",
+      "folder": "themes/sport",
+      "file": "themes/sport/theme.json"
+    },
+    {
+      "id": "builtin-paper",
+      "name": "Старинная бумага",
+      "folder": "themes/paper",
+      "file": "themes/paper/theme.json"
+    }
+  ],
+  "theme_assets_folder": "themes/assets"
+}
