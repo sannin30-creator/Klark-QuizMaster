@@ -6,8 +6,9 @@
 
 import { awardPoints, letterHintSchedule, maskTitle, outsideInOrder, type ScoringRules } from "$lib/utils/melodyGuess";
 import type { MelodyPack, MelodySong } from "$lib/utils/melodyFormat";
+import type { MelodyRoundsView } from "$lib/utils/melodyRounds";
 
-export type MelodyPhase = "lobby" | "ready" | "playing" | "answering" | "reveal" | "finished";
+export type MelodyPhase = "lobby" | "intro" | "rules" | "board" | "ready" | "playing" | "answering" | "reveal" | "finished";
 
 export interface MelodyTeam {
   id: string;
@@ -44,6 +45,8 @@ export interface MelodyState {
   textHint: string;
   result: RoundResult | null;
   paused: boolean;
+  /** v1.15: set only by the engine with rounds (intro, rules and the details of the question of a round) */
+  extra?: MelodyRoundsView | null;
 }
 
 export interface TeamInput { id: string; name: string }

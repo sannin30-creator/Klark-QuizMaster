@@ -21,9 +21,41 @@ export interface MelodyProjectorState {
   /** Only in the "reveal" phase */
   reveal: { title: string; artist: string; year: string; coverUrl: string | null } | null;
   result: { kind: "correct" | "timeout" | "skipped"; teamName: string | null; points: number } | null;
+  /** v1.15: the game with rounds. The answer of the question is inside only in the "reveal" phase. */
+  rounds?: MelodyProjectorRounds | null;
 }
 
-export function buildProjectorState(state: MelodyState, packName: string, coverUrl: string | null): MelodyProjectorState {
+export interface MelodyProjectorRounds {
+  roundIndex: number;
+  roundCount: number;
+  roundName: string;
+  mechanicTitle: string;
+  introText: string;
+  introImageUrl: string | null;
+  rulesText: string;
+  questionIndex: number;
+  questionCount: number;
+  promptBefore: string;
+  promptAfter: string;
+  hasGap: boolean;
+  gapMask: string;
+  /** The chosen note: its category and price (empty while the board is shown) */
+  categoryName: string;
+  price: number;
+  /** The board of a board round: only which notes are played, no prices and no answers */
+  board: { chooserName: string | null; categories: { name: string; cells: boolean[] }[] } | null;
+  /** Only in the "reveal" phase */
+  fullText: string;
+  lyrics: string;
+  blink: boolean;
+}
+
+export interface MelodyProjectorUrls {
+  introImage: string | null;
+  revealImage: string | null;
+}
+
+export function buildProjectorState(state: MelodyState, packName: string, coverUrl: string | null, urls: MelodyProjectorUrls | null = null): MelodyProjectorState {
   const nameOf = (id: string | null) => state.teams.find((team) => team.id === id)?.name ?? null;
   const showAnswer = state.phase === "reveal" && !!state.song;
   return {
@@ -39,7 +71,24 @@ export function buildProjectorState(state: MelodyState, packName: string, coverU
     textHint: state.textHint,
     buzzedTeamName: nameOf(state.buzzedTeamId),
     teams: state.teams.map((team) => ({ id: team.id, name: team.name, score: team.score, out: team.out })),
-    reveal: showAnswer && state.song ? { title: state.song.title, artist: state.song.artist, year: state.song.year, coverUrl } : null,
-    result: state.result ? { kind: state.result.kind, teamName: nameOf(state.result.teamId), points: state.result.points } : null
+    reveal: showAnswer && state.song
+      ? (state.extra
+        ? { title: state.extra.answerMain || state.song.title, artist: state.extra.answerSub, year: "", coverUrl: urls?.revealImage ?? coverUrl }
+        : { title: state.song.title, artist: state.song.artist, year: state.song.year, coverUrl })
+      : null,
+    result: state.result ? { kind: state.result.kind, teamName: nameOf(state.result.teamId), points: state.result.points } : null,
+    rounds: state.extra
+      ? {
+          roundIndex: state.extra.roundIndex, roundCount: state.extra.roundCount, roundName: state.extra.roundName, mechanicTitle: state.extra.mechanicTitle,
+          introText: state.extra.introText, introImageUrl: urls?.introImage ?? null, rulesText: state.extra.rulesText,
+          questionIndex: state.extra.questionIndex, questionCount: state.extra.questionCount,
+          categoryName: state.extra.categoryName, price: state.extra.price,
+          board: state.extra.board
+            ? { chooserName: nameOf(state.extra.board.chooserTeamId), categories: state.extra.board.categories.map((category) => ({ name: category.name, cells: category.cells.map((cell) => cell.used) })) }
+            : null,
+          promptBefore: state.extra.promptBefore, promptAfter: state.extra.promptAfter, hasGap: state.extra.hasGap, gapMask: state.extra.gapMask,
+          fullText: showAnswer ? state.extra.fullText : "", lyrics: showAnswer ? state.extra.lyrics : "", blink: showAnswer ? state.extra.blink : false
+        }
+      : null
   };
 }

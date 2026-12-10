@@ -70,15 +70,42 @@
       <p class="kicker">KLARK.QUIZMASTER</p>
       <h1>Угадай мелодию</h1>
       <p class="sub">Готово к запуску</p>
+    {:else if state.phase === "intro" && state.rounds}
+      <p class="kicker">ТУР {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
+      <h1>{state.rounds.roundName}</h1>
+      {#if state.rounds.introImageUrl}<img class="intro-image" src={state.rounds.introImageUrl} alt="" />{/if}
+      {#if state.rounds.introText}<p class="sub intro-text">{state.rounds.introText}</p>{/if}
+    {:else if state.phase === "rules" && state.rounds}
+      <p class="kicker">ТУР {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount} · {state.rounds.mechanicTitle.toUpperCase()}</p>
+      <h1>Правила тура</h1>
+      <p class="sub intro-text">{state.rounds.rulesText}</p>
+      <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
+    {:else if state.phase === "board" && state.rounds?.board}
+      <p class="kicker">{state.rounds.roundName.toUpperCase()}{state.rounds.board.chooserName ? ` · ВЫБИРАЕТ: ${state.rounds.board.chooserName.toUpperCase()}` : ""}</p>
+      <div class="board">
+        {#each state.rounds.board.categories as category}
+          <div class="board-row">
+            <div class="board-cat">{category.name}</div>
+            <div class="board-cells">{#each category.cells as used}<span class="note" class:note--used={used}>{used ? "" : "♪"}</span>{/each}</div>
+          </div>
+        {/each}
+      </div>
     {:else if state.phase === "lobby" || state.phase === "ready"}
-      <p class="kicker">🎵 {state.packName}</p>
-      <h1>{state.phase === "lobby" ? "Игра скоро начнётся" : `Мелодия ${state.round + 1} из ${state.total}`}</h1>
+      <p class="kicker">🎵 {state.rounds ? state.rounds.roundName : state.packName}</p>
+      <h1>{state.phase === "lobby" ? "Игра скоро начнётся" : state.rounds ? (state.rounds.categoryName || `Вопрос ${state.rounds.questionIndex + 1} из ${state.rounds.questionCount}`) : `Мелодия ${state.round + 1} из ${state.total}`}</h1>
+      {#if state.phase === "ready" && state.rounds?.categoryName}<p class="sub">Цена вопроса: <b>{state.rounds.price}</b></p>{/if}
       <p class="sub">{state.phase === "lobby" ? "Приготовьтесь" : "Приготовьтесь слушать"}</p>
     {:else if state.phase === "playing" || state.phase === "answering"}
-      <p class="kicker">МЕЛОДИЯ {state.round + 1} ИЗ {state.total}</p>
+      <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div>
       <div class="timer" aria-label="Осталось секунд">{remaining}</div>
       <div class="bar"><div class="bar__fill" style={`width:${(1 - progress) * 100}%`}></div></div>
+      {#if state.rounds?.categoryName}<p class="sub">{state.rounds.categoryName} · <b>{state.rounds.price}</b></p>{/if}
+      {#if state.rounds?.hasGap}
+        <p class="song-text">{state.rounds.promptBefore}<span class="gap">{state.rounds.gapMask}</span>{state.rounds.promptAfter}</p>
+      {:else if state.rounds?.promptBefore}
+        <p class="sub">{state.rounds.promptBefore}</p>
+      {/if}
       {#if state.maskedTitle}<h1 class="mask">{state.maskedTitle}</h1>{/if}
       {#if state.artistHint}<p class="sub">Исполнитель: <b>{state.artistHint}</b></p>{/if}
       {#if state.textHint}<p class="sub">Подсказка: {state.textHint}</p>{/if}
@@ -88,12 +115,18 @@
         <div class="buzz buzz--pause">⏸ Пауза</div>
       {/if}
     {:else if state.phase === "reveal" && state.reveal}
-      <p class="kicker">МЕЛОДИЯ {state.round + 1} ИЗ {state.total}</p>
+      <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="reveal">
         {#if state.reveal.coverUrl}<img class="cover" src={state.reveal.coverUrl} alt="" />{/if}
         <div class="reveal__text">
-          <h1>{state.reveal.title}</h1>
-          {#if state.reveal.artist}<p class="sub"><b>{state.reveal.artist}</b>{state.reveal.year ? ` · ${state.reveal.year}` : ""}</p>{/if}
+          {#if state.rounds?.hasGap}
+            <p class="song-text">{state.rounds.promptBefore}<span class="gap gap--word" class:gap--blink={state.rounds.blink}>{state.reveal.title}</span>{state.rounds.promptAfter}</p>
+            {#if state.rounds.fullText}<p class="sub">{state.rounds.fullText}</p>{/if}
+          {:else}
+            <h1>{state.reveal.title}</h1>
+            {#if state.reveal.artist}<p class="sub"><b>{state.reveal.artist}</b>{state.reveal.year ? ` · ${state.reveal.year}` : ""}</p>{/if}
+            {#if state.rounds?.lyrics}<p class="sub lyrics">{state.rounds.lyrics}</p>{/if}
+          {/if}
           {#if state.result?.kind === "correct" && state.result.teamName}
             <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>
           {:else}
@@ -136,6 +169,30 @@
   .timer { font-size: clamp(2.5rem, 8vh, 6rem); font-weight: 800; font-variant-numeric: tabular-nums; }
   .bar { width: min(50rem, 80vw); height: 0.8rem; border-radius: 1rem; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
   .bar__fill { height: 100%; background: var(--quiz-theme-accent, #e0457b); transition: width 0.25s linear; }
+  .board { display: grid; gap: 0.7rem; width: min(92vw, 88rem); }
+  .board-row { display: grid; grid-template-columns: minmax(14rem, 30%) 1fr; gap: 0.8rem; align-items: center; }
+  .board-cat { padding: 0.8rem 1.1rem; border-radius: 0.8rem; background: color-mix(in srgb, var(--quiz-theme-accent, #e0457b) 22%, transparent); font-size: clamp(1.1rem, 2.4vw, 2.2rem); font-weight: 800; text-align: left; }
+  .board-cells { display: flex; gap: 0.7rem; flex-wrap: wrap; }
+  .note { display: grid; place-items: center; width: clamp(3.2rem, 7vw, 6rem); aspect-ratio: 1.3; border-radius: 0.8rem; background: var(--quiz-theme-accent, #e0457b); color: #fff; font-size: clamp(1.6rem, 3.6vw, 3.2rem); box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.3); }
+  .note--used { background: transparent; box-shadow: none; border: 2px dashed color-mix(in srgb, currentColor 25%, transparent); }
+  .intro-image { max-width: min(60vw, 60rem); max-height: 40vh; object-fit: contain; border-radius: 1rem; }
+  .intro-text { max-width: 60rem; white-space: pre-line; line-height: 1.35; }
+  .lyrics { white-space: pre-line; font-style: italic; }
+  .song-text { margin: 0; max-width: 70rem; font-size: clamp(1.6rem, 4.2vw, 3.6rem); line-height: 1.3; white-space: pre-line; font-family: var(--quiz-theme-font-title, inherit); }
+  .gap { display: inline-block; padding: 0 0.4em; border-bottom: 0.12em solid var(--quiz-theme-accent, #e0457b); letter-spacing: 0.12em; color: var(--quiz-theme-accent, #e0457b); }
+  .gap--word { letter-spacing: normal; border-bottom-color: transparent; font-weight: 800; animation: word-appear 0.2s linear both; }
+  .gap--blink { animation: word-blink 5s linear both; }
+  @keyframes word-blink {
+    0%, 60% { opacity: 0; }
+    64% { opacity: 1; }
+    68% { opacity: 0.15; }
+    72% { opacity: 1; }
+    76% { opacity: 0.15; }
+    80% { opacity: 1; }
+    84% { opacity: 0.15; }
+    88%, 100% { opacity: 1; }
+  }
+  @keyframes word-appear { from { opacity: 0; } to { opacity: 1; } }
   .mask { letter-spacing: 0.18em; font-variant-numeric: tabular-nums; font-size: clamp(1.8rem, 5vw, 4.5rem); }
   .buzz { padding: 0.7rem 2rem; border-radius: 3rem; background: var(--quiz-theme-accent, #e0457b); color: var(--quiz-theme-accent-text, #fff); font-size: clamp(1.4rem, 3vw, 2.6rem); }
   .buzz--pause { background: rgba(255, 255, 255, 0.2); }

@@ -1,0 +1,400 @@
+// v1.15: the rules of a game with rounds (туры) of "Угадай мелодию" as a plain state machine (no browser, no sound).
+// It gives the same public methods and the same snapshot (MelodyState) as MelodyEngine, so the operator page works with both.
+//
+// A game is a list of steps: for every round [intro] -> rules -> question, question, ... Then the end.
+// Question: ready -> playing -> (buzz -> answering -> right: reveal | wrong: back to playing) -> reveal -> the next step.
+// Mechanics played here: "artist" (name the performer), "missing_word" (name the missing word), "classic" (name the song, flat points).
+
+import type { MelodySong } from "$lib/utils/melodyFormat";
+import type { MelodyPhase, MelodyState, MelodyTeam, RoundResult, TeamInput } from "$lib/utils/melodyEngine";
+import type { MelodyItem, MelodyPackV2, MelodyRound } from "$lib/utils/melodyPackV2";
+import type { FieldValue, MechanicId } from "$lib/utils/melodyMechanics";
+import { getMechanic } from "$lib/utils/melodyMechanics";
+
+/** The mechanics this engine can play. The others wait for their own stage. */
+export const ROUNDS_ENGINE_MECHANICS: MechanicId[] = ["categories", "artist", "missing_word", "classic"];
+
+export interface MelodyRoundsView {
+  roundIndex: number;
+  roundCount: number;
+  roundName: string;
+  mechanic: MechanicId;
+  mechanicTitle: string;
+  introText: string;
+  introImage: string | null;
+  rulesText: string;
+  backgroundAudio: string | null;
+  /** 0-100 */
+  backgroundVolume: number;
+  /** 0-based number of the question inside the round */
+  questionIndex: number;
+  questionCount: number;
+  points: number;
+  answerSeconds: number;
+  revealSeconds: number;
+  /** What the players read while the melody plays: the text of the song with the gap, or the hint. */
+  promptBefore: string;
+  promptAfter: string;
+  hasGap: boolean;
+  /** The gap as dashes by the number of letters ("_ _ _ _"), or one long line. */
+  gapMask: string;
+  /** The answer lines of the reveal screen. */
+  answerMain: string;
+  answerSub: string;
+  fullText: string;
+  lyrics: string;
+  comment: string;
+  revealAudio: string | null;
+  revealImage: string | null;
+  /** The missing word appears blinking and then lights up. */
+  blink: boolean;
+  /** The category of the chosen note and its price (the board round). */
+  categoryName: string;
+  price: number;
+  /** The board of the round (only while the round is a board round). */
+  board: MelodyBoardView | null;
+}
+
+export interface MelodyBoardView {
+  /** The team that chooses the next note */
+  chooserTeamId: string | null;
+  categories: { name: string; cells: { id: string; price: number; used: boolean }[] }[];
+}
+
+type Step = { kind: "intro" | "rules" | "question" | "board"; round: number; question: number };
+
+interface Prepared {
+  song: MelodySong;
+  guessTime: number;
+  view: Omit<MelodyRoundsView, "roundIndex" | "roundCount" | "roundName" | "mechanic" | "mechanicTitle" | "introText" | "introImage" | "rulesText" | "backgroundAudio" | "backgroundVolume" | "questionIndex" | "questionCount" | "board">;
+}
+
+const text = (fields: Record<string, FieldValue>, key: string): string => (typeof fields[key] === "string" ? (fields[key] as string).trim() : "");
+const num = (fields: Record<string, FieldValue>, key: string, fallback: number): number => (typeof fields[key] === "number" && Number.isFinite(fields[key]) ? (fields[key] as number) : fallback);
+const flag = (fields: Record<string, FieldValue>, key: string, fallback: boolean): boolean => (typeof fields[key] === "boolean" ? (fields[key] as boolean) : fallback);
+const file = (fields: Record<string, FieldValue>, key: string): string | null => (typeof fields[key] === "string" && fields[key] ? (fields[key] as string) : null);
+
+/** "Ёлка" -> "_ _ _ _"; spaces and dashes stay as they are. */
+export function gapMaskOf(word: string): string {
+  return Array.from(word.trim()).map((char) => (/[\p{L}\p{N}]/u.test(char) ? "_" : char)).join(" ");
+}
+
+/** The question can be played when it has a melody and an answer. */
+export function isPlayableItem(mechanic: MechanicId, item: MelodyItem): boolean {
+  if (!file(item.fields, "audio")) return false;
+  if (mechanic === "artist") return !!text(item.fields, "answer_artist");
+  if (mechanic === "categories") return !!text(item.fields, "answer_title") || !!text(item.fields, "answer_artist");
+  if (mechanic === "missing_word") return !!text(item.fields, "answer_word") && text(item.fields, "text").includes("___");
+  return !!text(item.fields, "answer_title");
+}
+
+export function countPlayableQuestions(pack: MelodyPackV2): number {
+  return playableRounds(pack).reduce((sum, round) => sum + questionsOf(round).length, 0);
+}
+
+export function playableRounds(pack: MelodyPackV2): MelodyRound[] {
+  return pack.rounds.filter((round) => ROUNDS_ENGINE_MECHANICS.includes(round.mechanic) && round.groups.some((group) => group.items.some((item) => isPlayableItem(round.mechanic, item))));
+}
+
+/** The pack has rounds that need the engine with rounds (a pack of the old kind is played by the old engine). */
+export function needsRoundsEngine(pack: MelodyPackV2): boolean {
+  return pack.rounds.some((round) => round.mechanic !== "classic");
+}
+
+function questionsOf(round: MelodyRound): MelodyItem[] {
+  return round.groups.flatMap((group) => group.items).filter((item) => isPlayableItem(round.mechanic, item));
+}
+
+function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepared {
+  const f = item.fields;
+  const s = round.settings;
+  const base = { id: item.id, year: "", extra_answers: [] as string[], audio: file(f, "audio"), start_seconds: num(f, "start_seconds", 0) };
+  const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", fullText: "", lyrics: "", comment: text(f, "comment"), revealAudio: null as string | null, revealImage: null as string | null, blink: false, categoryName, price: 0 };
+
+  if (round.mechanic === "categories") {
+    const clip = num(f, "clip_seconds", 20);
+    const price = num(f, "price", 100);
+    const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: "", clip_seconds: clip, cover: null };
+    return { song, guessTime: clip > 0 ? clip : 20, view: { ...empty, lyrics: text(f, "lyrics"), points: price, price, answerSeconds: num(s, "answer_time", 20), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
+  }
+  if (round.mechanic === "artist") {
+    const clip = num(f, "clip_seconds", 20);
+    const song: MelodySong = { ...base, title: text(f, "answer_artist"), artist: text(f, "answer_title"), hint: text(f, "hint_text"), clip_seconds: clip, cover: file(f, "answer_image") };
+    return { song, guessTime: clip > 0 ? clip : 30, view: { ...empty, promptBefore: text(f, "hint_text"), points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 15), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_artist"), answerSub: text(f, "answer_title"), revealAudio: file(f, "answer_audio"), revealImage: file(f, "answer_image") } };
+  }
+  if (round.mechanic === "missing_word") {
+    const word = text(f, "answer_word");
+    const parts = text(f, "text").split("___");
+    const song: MelodySong = { ...base, title: word, artist: "", hint: "", clip_seconds: 0, cover: null };
+    return { song, guessTime: num(s, "listen_seconds", 45), view: { ...empty, promptBefore: parts[0], promptAfter: parts.slice(1).join("___"), hasGap: true, gapMask: flag(f, "show_blanks", true) ? gapMaskOf(word) : "_____", points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 15), revealSeconds: num(f, "reveal_time", 10), answerMain: word, answerSub: "", fullText: text(f, "full_text"), revealAudio: file(f, "full_audio"), blink: flag(f, "blink_reveal", true) } };
+  }
+  const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: text(f, "hint_text"), clip_seconds: num(f, "clip_seconds", 0), cover: file(f, "cover") };
+  return { song, guessTime: num(s, "guess_time", 30), view: { ...empty, promptBefore: text(f, "hint_text"), points: num(s, "base_points", 1), answerSeconds: 15, revealSeconds: num(s, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
+}
+
+export class MelodyRoundsEngine {
+  private rounds: MelodyRound[];
+  private steps: Step[] = [];
+  private totalQuestions = 0;
+  private _teams: MelodyTeam[];
+  private _phase: MelodyPhase = "lobby";
+  private _step = -1;
+  private _prepared: Prepared | null = null;
+  private _elapsed = 0;
+  private _buzzed: string | null = null;
+  private _result: RoundResult | null = null;
+  private _paused = false;
+  /** v1.15 board rounds: the notes already played, the team that chooses, the number of questions asked in the game */
+  private _used = new Set<string>();
+  private _chooser: string | null = null;
+  private _asked = 0;
+  private _category = "";
+
+  constructor(pack: MelodyPackV2, teams: TeamInput[]) {
+    this.rounds = playableRounds(pack);
+    for (const [roundIndex, round] of this.rounds.entries()) {
+      if (round.intro_text.trim() || round.intro_image) this.steps.push({ kind: "intro", round: roundIndex, question: -1 });
+      this.steps.push({ kind: "rules", round: roundIndex, question: -1 });
+      const count = questionsOf(round).length;
+      if (round.mechanic === "categories") this.steps.push({ kind: "board", round: roundIndex, question: -1 });
+      else for (let question = 0; question < count; question++) this.steps.push({ kind: "question", round: roundIndex, question });
+      this.totalQuestions += count;
+    }
+    this._teams = teams.map((team) => ({ id: team.id, name: team.name, score: 0, streak: 0, correct: 0, out: false }));
+    this._chooser = this._teams[0]?.id ?? null;
+  }
+
+  get phase(): MelodyPhase { return this._phase; }
+  get song(): MelodySong | null { return this._prepared?.song ?? null; }
+  get questionCount(): number { return this.totalQuestions; }
+
+  start() {
+    if (this._phase !== "lobby") return;
+    this._step = -1;
+    this.enter(0);
+  }
+
+  private enter(index: number) {
+    this._step = index;
+    this._elapsed = 0;
+    this._buzzed = null;
+    this._result = null;
+    this._paused = false;
+    this._prepared = null;
+    for (const team of this._teams) team.out = false;
+    const step = this.steps[index];
+    if (!step) { this._phase = "finished"; return; }
+    if (step.kind === "intro") this._phase = "intro";
+    else if (step.kind === "rules") this._phase = "rules";
+    else if (step.kind === "board") {
+      // a board round with no notes left (or with nothing to play) is passed at once
+      if (this.boardRemaining(this.rounds[step.round]) === 0) this.enter(index + 1);
+      else this._phase = "board";
+    } else {
+      const round = this.rounds[step.round];
+      this._prepared = prepare(round, questionsOf(round)[step.question]);
+      this._asked += 1;
+      this._phase = "ready";
+    }
+  }
+
+  private boardRemaining(round: MelodyRound): number {
+    return questionsOf(round).filter((item) => !this._used.has(item.id)).length;
+  }
+
+  /** The operator touches a note of the board for the team that chooses. */
+  pickCell(itemId: string) {
+    const step = this.steps[this._step];
+    if (this._phase !== "board" || !step || step.kind !== "board" || this._used.has(itemId)) return;
+    const round = this.rounds[step.round];
+    for (const group of round.groups) {
+      const item = group.items.find((entry) => entry.id === itemId);
+      if (!item || !isPlayableItem(round.mechanic, item)) continue;
+      this._used.add(itemId);
+      this._asked += 1;
+      this._elapsed = 0;
+      this._buzzed = null;
+      this._result = null;
+      this._paused = false;
+      for (const team of this._teams) team.out = false;
+      this._category = group.name.trim();
+      this._prepared = prepare(round, item, this._category);
+      this._phase = "ready";
+      return;
+    }
+  }
+
+  /** Who chooses the next note (the operator can correct it). */
+  setChooser(teamId: string) {
+    if (this._teams.some((team) => team.id === teamId)) this._chooser = teamId;
+  }
+
+  /** Ends a board round before all of its notes are played. */
+  endRound() {
+    const step = this.steps[this._step];
+    if (this._phase === "board" && step?.kind === "board") this.enter(this._step + 1);
+  }
+
+  /** The operator leaves the intro or the rules slide. */
+  proceed() {
+    if (this._phase === "intro" || this._phase === "rules") this.enter(this._step + 1);
+  }
+
+  /** After the answer: the next question, the intro of the next round or the end of the game. (Also leaves the intro and the rules.) */
+  nextRound() {
+    const step = this.steps[this._step];
+    if (this._phase === "reveal" && step?.kind === "board") {
+      // back to the board of the round, or on when every note is played
+      this._prepared = null;
+      this._result = null;
+      this._elapsed = 0;
+      this._buzzed = null;
+      for (const team of this._teams) team.out = false;
+      if (this.boardRemaining(this.rounds[step.round]) === 0) this.enter(this._step + 1);
+      else this._phase = "board";
+      return;
+    }
+    if (this._phase === "reveal" || this._phase === "intro" || this._phase === "rules") this.enter(this._step + 1);
+  }
+
+  play() {
+    if (this._phase !== "ready") return;
+    this._phase = "playing";
+  }
+
+  pause(value: boolean) {
+    if (this._phase === "playing" || this._phase === "answering") this._paused = value;
+  }
+
+  /** Called every short step while the melody plays. Returns true when the time ran out. */
+  tick(seconds: number): boolean {
+    if (this._phase !== "playing" || this._paused || !this._prepared) return false;
+    this._elapsed = Math.min(this._prepared.guessTime, this._elapsed + seconds);
+    if (this._elapsed >= this._prepared.guessTime) {
+      this.finish({ kind: "timeout", teamId: null, points: 0, speedBonus: 0, streakBonus: 0 });
+      return true;
+    }
+    return false;
+  }
+
+  buzz(teamId: string): boolean {
+    if (this._phase !== "playing" || this._paused) return false;
+    const team = this._teams.find((item) => item.id === teamId);
+    if (!team || team.out) return false;
+    this._buzzed = teamId;
+    this._phase = "answering";
+    return true;
+  }
+
+  judge(correct: boolean) {
+    if (this._phase !== "answering" || !this._buzzed || !this._prepared) return;
+    const team = this._teams.find((item) => item.id === this._buzzed);
+    if (!team) return;
+    if (correct) {
+      const points = this._prepared.view.points;
+      team.score += points;
+      team.correct += 1;
+      for (const other of this._teams) other.streak = other.id === team.id ? other.streak + 1 : 0;
+      this._chooser = team.id;
+      this.finish({ kind: "correct", teamId: team.id, points, speedBonus: 0, streakBonus: 0 });
+      return;
+    }
+    team.out = true;
+    team.streak = 0;
+    const step = this.steps[this._step];
+    if (step?.kind === "board" && this.rounds[step.round].settings.wrong_penalty === true) team.score -= this._prepared.view.price;
+    this._buzzed = null;
+    if (this._teams.every((item) => item.out)) this.finish({ kind: "timeout", teamId: null, points: 0, speedBonus: 0, streakBonus: 0 });
+    else this._phase = "playing";
+  }
+
+  skip() {
+    if (this._phase === "ready" || this._phase === "playing" || this._phase === "answering") {
+      this.finish({ kind: "skipped", teamId: null, points: 0, speedBonus: 0, streakBonus: 0 });
+    }
+  }
+
+  private finish(result: RoundResult) {
+    this._result = result;
+    this._buzzed = null;
+    this._paused = false;
+    if (result.kind !== "correct") for (const team of this._teams) team.streak = 0;
+    this._phase = "reveal";
+  }
+
+  addTeam(team: TeamInput) {
+    if (this._teams.some((item) => item.id === team.id)) return;
+    const midRound = this._phase === "playing" || this._phase === "answering";
+    this._teams.push({ id: team.id, name: team.name, score: 0, streak: 0, correct: 0, out: midRound });
+  }
+
+  removeTeam(id: string) {
+    this._teams = this._teams.filter((item) => item.id !== id);
+    if (this._chooser === id) this._chooser = this._teams[0]?.id ?? null;
+    if (this._buzzed === id) {
+      this._buzzed = null;
+      if (this._phase === "answering") this._phase = "playing";
+    }
+    if ((this._phase === "playing" || this._phase === "answering") && this._teams.length > 0 && this._teams.every((item) => item.out)) {
+      this.finish({ kind: "timeout", teamId: null, points: 0, speedBonus: 0, streakBonus: 0 });
+    }
+  }
+
+  adjust(teamId: string, delta: number) {
+    const team = this._teams.find((item) => item.id === teamId);
+    if (team) team.score = Math.max(0, team.score + delta);
+  }
+
+  /** The number of the current question among all questions of the game (0-based). */
+  private overallIndex(): number {
+    const active = this._prepared !== null;
+    return Math.min(Math.max(0, active ? this._asked - 1 : this._asked), Math.max(0, this.totalQuestions - 1));
+  }
+
+  snapshot(): MelodyState {
+    const step = this.steps[this._step];
+    const round = step ? this.rounds[step.round] : null;
+    let extra: MelodyRoundsView | null = null;
+    if (round && step) {
+      const def = getMechanic(round.mechanic);
+      const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", answerMain: "", answerSub: "", fullText: "", lyrics: "", comment: "", revealAudio: null, revealImage: null, blink: false, points: 0, answerSeconds: 15, revealSeconds: 10, categoryName: "", price: 0 };
+      extra = {
+        roundIndex: step.round, roundCount: this.rounds.length, roundName: round.name.trim() || def.title, mechanic: round.mechanic, mechanicTitle: def.title,
+        introText: round.intro_text.trim(), introImage: round.intro_image, rulesText: def.rules, backgroundAudio: round.background_audio, backgroundVolume: round.background_volume,
+        questionIndex: step.kind === "board" ? Math.min(this._used.size, Math.max(0, questionsOf(round).length - 1)) : Math.max(0, step.question), questionCount: questionsOf(round).length,
+        ...(this._prepared ? this._prepared.view : empty),
+        board: null
+      };
+      if (round.mechanic === "categories") {
+        extra.board = {
+          chooserTeamId: this._chooser,
+          categories: round.groups
+            .map((group) => ({ name: group.name.trim(), cells: group.items.filter((item) => isPlayableItem(round.mechanic, item)).map((item) => ({ id: item.id, price: num(item.fields, "price", 100), used: this._used.has(item.id) })) }))
+            .filter((category) => category.cells.length > 0)
+        };
+        if (!this._prepared) extra.questionIndex = Math.min(this._used.size, Math.max(0, extra.questionCount - 1));
+      }
+      if (!this._prepared) {
+        const points = round.mechanic === "classic" ? num(round.settings, "base_points", 1) : num(round.settings, "points", 0);
+        extra.points = points;
+        if (points > 0) extra.rulesText = `${def.rules} За правильный ответ: ${points}.`;
+      }
+    }
+    return {
+      phase: this._phase,
+      round: this.overallIndex(),
+      total: this.totalQuestions,
+      song: this._prepared?.song ?? null,
+      teams: this._teams.map((team) => ({ ...team })),
+      elapsed: this._elapsed,
+      guessTime: this._prepared?.guessTime ?? 0,
+      buzzedTeamId: this._buzzed,
+      maskedTitle: "",
+      artistHint: "",
+      textHint: "",
+      result: this._result,
+      paused: this._paused,
+      extra
+    };
+  }
+}

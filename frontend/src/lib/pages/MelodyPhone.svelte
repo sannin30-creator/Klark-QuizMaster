@@ -94,8 +94,8 @@
     <header class="top"><b>{me?.name ?? name}</b><span>{me?.score ?? 0} очк.</span>{#if view.phase !== "finished" && view.phase !== "lobby"}<span>{view.round + 1}/{view.total}</span>{/if}</header>
     {#if !connected}<p class="warn">{message}</p>{/if}
 
-    {#if view.phase === "lobby" || view.phase === "ready"}
-      <section class="card"><h1>{view.phase === "lobby" ? "Игра скоро начнётся" : `Мелодия ${view.round + 1} из ${view.total}`}</h1><p>Приготовьтесь слушать.</p></section>
+    {#if view.phase === "lobby" || view.phase === "ready" || view.phase === "intro" || view.phase === "rules" || view.phase === "board"}
+      <section class="card"><h1>{view.phase === "lobby" ? "Игра скоро начнётся" : view.phase === "board" ? "Выбирают ноту" : view.phase === "intro" || view.phase === "rules" ? "Начинается новый тур" : `Мелодия ${view.round + 1} из ${view.total}`}</h1><p>Приготовьтесь слушать.</p></section>
 
     {:else if view.phase === "playing" || view.phase === "answering"}
       <div class="timer">{view.remaining}</div>

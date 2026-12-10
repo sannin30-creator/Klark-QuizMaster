@@ -12,7 +12,9 @@
   import { MelodyRoomHost, makeRoomCode, type PhoneToHost, type PhoneView } from "$lib/utils/melodyRoom";
   import { songMatches } from "$lib/utils/melodyGuess";
   import { MelodyEngine, type MelodyState } from "$lib/utils/melodyEngine";
-  import { loadMelodyBlob, type MelodyPack } from "$lib/utils/melodyFormat";
+  import { MelodyRoundsEngine, ROUNDS_ENGINE_MECHANICS, countPlayableQuestions, needsRoundsEngine, playableRounds } from "$lib/utils/melodyRounds";
+  import type { MelodyPack } from "$lib/utils/melodyFormat";
+  import { readMelodyArchive, toLegacyPack, type MelodyPackV2 } from "$lib/utils/melodyPackV2";
   import { MELODY_CHANNEL, buildProjectorState } from "$lib/utils/melodyProjector";
   import { moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
   import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, type VisualTheme } from "$lib/visualTheme";
@@ -49,7 +51,16 @@
   let autoNext = $state(false);
 
   // ---- game --------------------------------------------------------------------------------------------------------
-  let engine: MelodyEngine | null = null;
+  let engine: MelodyEngine | MelodyRoundsEngine | null = null;
+  // v1.15: a pack with rounds (туры) is played by the engine with rounds, a pack of the old kind by the old engine.
+  let packV2 = $state<MelodyPackV2 | null>(null);
+  let useRounds = $state(false);
+  let introImageUrl: string | null = null;
+  let revealImageUrl: string | null = null;
+  let bgAudio: HTMLAudioElement | null = null;
+  let bgUrl: string | null = null;
+  let bgKey = "";
+  let bgVolume = 1;
   let view = $state<MelodyState | null>(null);
   let channel: BroadcastChannel | null = null;
   let projectorTheme: VisualTheme | null = null;
@@ -67,10 +78,10 @@
   function readVolume() {
     try { const saved = Number(localStorage.getItem("klark-quizmaster-game-volume")); if (Number.isFinite(saved)) gameVolume = Math.max(0, Math.min(1, saved)); } catch { /* storage is not available */ }
   }
-  const onVolume = () => { readVolume(); if (audio) audio.volume = gameVolume; };
+  const onVolume = () => { readVolume(); if (audio) audio.volume = gameVolume; if (bgAudio) bgAudio.volume = bgVolume * gameVolume; };
 
-  const playable = $derived(pack ? pack.songs.filter((song) => !!song.audio && song.title.trim()).length : 0);
-  const rounds = $derived(pack ? Math.max(1, Math.min(pack.rounds, playable)) : 0);
+  const playable = $derived(useRounds && packV2 ? countPlayableQuestions(packV2) : pack ? pack.songs.filter((song) => !!song.audio && song.title.trim()).length : 0);
+  const rounds = $derived(useRounds && packV2 ? playableRounds(packV2).length : pack ? Math.max(1, Math.min(pack.rounds, playable)) : 0);
   const namedPlayers = $derived(lobbyPlayers.filter((item) => item.name));
   const buzzedTeam = $derived(view?.teams.find((team) => team.id === view?.buzzedTeamId) ?? null);
   const ranking = $derived(view ? [...view.teams].sort((a, b) => b.score - a.score) : []);
@@ -97,6 +108,8 @@
   });
 
   onDestroy(() => {
+    stopBackground();
+    releaseRoundImages();
     if (timerId) clearInterval(timerId);
     roomHost?.close();
     window.removeEventListener("klark-game-volume-changed", onVolume);
@@ -112,7 +125,15 @@
     const file = await acceptUpload(".quizler");
     if (!file) return;
     try {
-      pack = await loadMelodyBlob(file);
+      const loaded = await readMelodyArchive(file);
+      const adapted = toLegacyPack(loaded);
+      packV2 = loaded;
+      pack = adapted.pack;
+      useRounds = needsRoundsEngine(loaded);
+      if (useRounds) {
+        const waiting = loaded.rounds.filter((round) => !ROUNDS_ENGINE_MECHANICS.includes(round.mechanic)).map((round) => round.name.trim() || round.mechanic);
+        if (waiting.length > 0) errorDialog("Часть туров пока не играется", `Эти туры пропущены: ${waiting.join(", ")}. Их механики будут добавлены в следующих обновлениях программы. Остальные туры сыграются как обычно.`);
+      }
     } catch (error) {
       recordError("Не удалось открыть пак мелодий для игры", error, { fileName: file.name });
       errorDialog("Не удалось открыть пак", error instanceof Error ? error.message : "Файл повреждён или имеет неверный формат");
@@ -147,7 +168,7 @@
       projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null;
       themeDirty = true;
       const players = phones ? namedPlayers.map((item) => ({ id: String(item.id), name: item.name })) : teams.map((team) => ({ id: team.id, name: team.name.trim() }));
-      engine = new MelodyEngine(pack, players);
+      engine = useRounds && packV2 ? new MelodyRoundsEngine(packV2, players) : new MelodyEngine(pack, players);
       engine.start();
       window.dispatchEvent(new Event("klark-menu-music-stop"));
       lastPhase = null;
@@ -173,6 +194,8 @@
   function refresh() {
     if (!engine) return;
     const next = engine.snapshot();
+    prepareRoundImages(next);
+    syncBackground(next);
     syncAudio(next);
     if (next.phase === "reveal" && lastPhase !== "reveal") { revealStartedAt = performance.now(); prepareCover(next); }
     if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = ANSWER_SECONDS; answerText = ""; }
@@ -184,7 +207,7 @@
   function broadcast() {
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
-    const message: Record<string, unknown> = { type: "state", state: buildProjectorState(view, pack.name, coverUrl) };
+    const message: Record<string, unknown> = { type: "state", state: buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl }) };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -207,7 +230,7 @@
       if (left !== answerLeft) { answerLeft = left; broadcastPhones(); }
       if (left <= 0) judge(false);
     } else if (view.phase === "reveal") {
-      const left = Math.max(0, (pack?.reveal_time ?? 10) - (now - revealStartedAt) / 1000);
+      const left = Math.max(0, (view.extra?.revealSeconds ?? pack?.reveal_time ?? 10) - (now - revealStartedAt) / 1000);
       revealLeft = Math.ceil(left);
       if (autoNext && left <= 0) next();
     }
@@ -233,6 +256,8 @@
     view = null;
     lastPhase = null;
     stopAudio();
+    stopBackground();
+    releaseRoundImages();
     releaseCover();
     broadcast();
   }
@@ -255,7 +280,10 @@
   }
 
   function syncAudio(state: MelodyState) {
+    if (state.phase === "intro" || state.phase === "rules" || state.phase === "board") { stopAudio(); return; }
     if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
+    // the answer has its own music (another fragment of the song, the whole song): it replaces the melody of the question
+    if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio); return; }
     if (!audio) return;
     if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
     const shouldPlay = (state.phase === "playing" && !state.paused) || (state.phase === "reveal" && lastPhase !== "reveal");
@@ -265,6 +293,79 @@
       audio.pause();
     }
     if (state.phase === "ready" && lastPhase === "reveal") { /* the old audio was replaced above */ }
+  }
+
+  function playRevealAudio(uuid: string) {
+    stopAudio();
+    const media = $mediaStore.find((item) => item.uuid === uuid);
+    if (!media) return;
+    audioUrl = URL.createObjectURL(media.blob);
+    audio = new Audio(audioUrl);
+    audio.volume = gameVolume;
+    audio.play().catch(() => { /* the operator can start the sound by hand */ });
+  }
+
+  // ---- music of a round (it plays during the intro and the rules) and pictures of a round ----------------------------------
+
+  function stopBackground() {
+    if (bgAudio) { bgAudio.pause(); bgAudio.src = ""; bgAudio = null; }
+    if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; }
+    bgKey = "";
+  }
+
+  function syncBackground(state: MelodyState) {
+    const uuid = state.phase === "intro" || state.phase === "rules" ? (state.extra?.backgroundAudio ?? null) : null;
+    if (!uuid) { stopBackground(); return; }
+    bgVolume = Math.max(0, Math.min(1, (state.extra?.backgroundVolume ?? 60) / 100));
+    if (bgAudio && bgKey === uuid) { bgAudio.volume = bgVolume * gameVolume; return; }
+    stopBackground();
+    const media = $mediaStore.find((item) => item.uuid === uuid);
+    if (!media) return;
+    bgUrl = URL.createObjectURL(media.blob);
+    bgAudio = new Audio(bgUrl);
+    bgAudio.loop = true;
+    bgAudio.volume = bgVolume * gameVolume;
+    bgKey = uuid;
+    bgAudio.play().catch(() => { /* the operator can start the sound by hand */ });
+  }
+
+  function imageUrlOf(uuid: string | null): string | null {
+    if (!uuid) return null;
+    const image = $imageStore.find((item) => item.uuid === uuid);
+    return image ? URL.createObjectURL(image.blob) : null;
+  }
+
+  function releaseRoundImages() {
+    if (introImageUrl) { URL.revokeObjectURL(introImageUrl); introImageUrl = null; }
+    if (revealImageUrl) { URL.revokeObjectURL(revealImageUrl); revealImageUrl = null; }
+  }
+
+  function prepareRoundImages(state: MelodyState) {
+    if (!state.extra) return;
+    if (state.phase === "intro" && lastPhase !== "intro") {
+      if (introImageUrl) URL.revokeObjectURL(introImageUrl);
+      introImageUrl = imageUrlOf(state.extra.introImage);
+    }
+    if (state.phase === "reveal" && lastPhase !== "reveal") {
+      if (revealImageUrl) URL.revokeObjectURL(revealImageUrl);
+      revealImageUrl = imageUrlOf(state.extra.revealImage);
+    }
+  }
+
+  function pickCell(id: string) {
+    if (engine instanceof MelodyRoundsEngine) { engine.pickCell(id); refresh(); }
+  }
+
+  function chooseTeam(id: string) {
+    if (engine instanceof MelodyRoundsEngine) { engine.setChooser(id); refresh(); }
+  }
+
+  function endRound() {
+    if (engine instanceof MelodyRoundsEngine) { engine.endRound(); refresh(); }
+  }
+
+  function proceed() {
+    if (engine instanceof MelodyRoundsEngine) { engine.proceed(); refresh(); }
   }
 
   function releaseCover() {
@@ -391,7 +492,7 @@
 
       <div class="row">
         <button class="btn btn--icon" onclick={openPack}><Import /><span>Открыть пак мелодий</span></button>
-        {#if pack}<span class="packinfo"><b>{pack.name}</b> · мелодий в паке: {playable} · в игре: {rounds} · {pack.guess_time} сек. на мелодию</span>{:else}<span class="hint">Пак создаётся в разделе «Создать пак мелодий».</span>{/if}
+        {#if pack}<span class="packinfo"><b>{pack.name}</b>{#if useRounds} · туров: {rounds} · вопросов: {playable}{:else} · мелодий в паке: {playable} · в игре: {rounds} · {pack.guess_time} сек. на мелодию{/if}</span>{:else}<span class="hint">Пак создаётся в разделе «Создать пак мелодий».</span>{/if}
       </div>
 
       {#if phones}
@@ -454,9 +555,9 @@
     <!-- GAME -->
     <section class="card game">
       <div class="status">
-        <b>Мелодия {view.round + 1} из {view.total}</b>
+        <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
-          {#if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
+          {#if view.phase === "intro"}Подводка тура{:else if view.phase === "board"}Выбор ноты{:else if view.phase === "rules"}Правила тура{:else if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
         </span>
       </div>
 
@@ -466,7 +567,40 @@
 
       {#if view.phase === "playing" || view.phase === "answering"}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
 
-      {#if view.phase === "ready"}
+      {#if (view.phase === "intro" || view.phase === "rules") && view.extra}
+        <div class="reveal">
+          {#if view.phase === "intro"}
+            <h2>{view.extra.roundName}</h2>
+            <p class="hint">Прочитайте подводку. Она показана на экране проектора.</p>
+            {#if view.extra.introText}<p>{view.extra.introText}</p>{/if}
+            <button class="btn btn--primary big" onclick={proceed}>Далее: правила тура →</button>
+          {:else}
+            <h2>Правила тура</h2>
+            <p>{view.extra.rulesText}</p>
+            <p class="hint">Вопросов в туре: {view.extra.questionCount}. {view.extra.points > 0 ? `За правильный ответ: ${view.extra.points}.` : ""}</p>
+            <button class="btn btn--primary big" onclick={proceed}>▶ Начать тур</button>
+          {/if}
+        </div>
+      {:else if view.phase === "board" && view.extra?.board}
+        {@const board = view.extra.board}
+        <div class="reveal">
+          <h2>Выберите ноту</h2>
+          <label class="hint">Выбирает команда:
+            <select class="input" value={board.chooserTeamId ?? ""} onchange={(event) => chooseTeam(event.currentTarget.value)}>
+              {#each view.teams as team (team.id)}<option value={team.id}>{team.name}</option>{/each}
+            </select>
+          </label>
+          {#each board.categories as category}
+            <div class="board-op-row">
+              <b>{category.name || "Категория"}</b>
+              {#each category.cells as cell (cell.id)}
+                <button class="btn" disabled={cell.used} onclick={() => pickCell(cell.id)}>{cell.used ? "—" : cell.price}</button>
+              {/each}
+            </div>
+          {/each}
+          <button class="btn" onclick={endRound}>Завершить тур</button>
+        </div>
+      {:else if view.phase === "ready"}
         <button class="btn btn--primary big" onclick={play}>▶ Запустить мелодию</button>
       {:else if view.phase === "answering" && buzzedTeam}
         <div class="judge">
@@ -481,8 +615,10 @@
         <div class="reveal">
           <h2>{view.song?.title}</h2>
           <p>{view.song?.artist}{view.song?.year ? ` · ${view.song.year}` : ""}</p>
-          <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
-          <button class="btn btn--primary big" onclick={next}>{view.round + 1 >= view.total ? "🏁 К итогам" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
+          {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
+          {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
+          <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
+          <button class="btn btn--primary big" onclick={next}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
         </div>
       {/if}
 
@@ -555,4 +691,6 @@
   .url { word-break: break-all; padding: 0.4rem 0.6rem; border-radius: 0.5rem; background: var(--app-background); }
   .code { font-size: 1.6rem; letter-spacing: 0.2em; }
   .warn { color: #ffb4a8; }
+  .board-op-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.4rem 0; }
+  .board-op-row b { min-width: 12rem; }
 </style>

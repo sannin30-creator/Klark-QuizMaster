@@ -1,53 +1,115 @@
-<!-- v1.8: pack editor of the game "Угадай мелодию": a list of melodies (audio file, title, performer, hints, cover) and the
-     game settings (time, rounds, hints, points). The pack is saved to the same .quizler container as the quiz packs. -->
+<!-- v1.15: editor of the game "Угадай мелодию" with rounds (туры). The author first adds a round and chooses its mechanic, sets it up
+     (title, intro, picture, background music, theme, rules of the mechanic) and then fills it with questions. The form of a question is
+     built from the description of the mechanic (utils/melodyMechanics.ts): the most important first, then the answer, then the extras. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { v4 } from "uuid";
   import Back from "$assets/icons/back.svg?component";
   import Import from "$assets/icons/import.svg?component";
   import Export from "$assets/icons/export.svg?component";
   import stateContext from "$lib/context/state";
-  import QuPreviewImage from "$components/editor/QuPreviewImage.svelte";
+  import FloatingModal from "$components/FloatingModal.svelte";
   import ImageStorage from "$components/ImageStorage.svelte";
   import SaveQuizModal from "$components/editor/SaveQuizModal.svelte";
   import HelpTooltip from "$components/editor/HelpTooltip.svelte";
-  import { ImageFit } from "$api/models";
-  import { saveQuizFile } from "$lib/api/http";
-  import { acceptUpload, acceptUploadMany } from "$lib/utils/file";
-  import { MELODY_DEFAULT_GUESS_TIME, MELODY_MAX_GUESS_TIME, MELODY_MAX_SONGS, MELODY_MIN_GUESS_TIME } from "$lib/constants";
-  import { createEmptySong, createMelodyBlob, createMelodyDefaults, loadMelodyBlob, validateMelodyPack, type MelodyPack, type MelodySong } from "$lib/utils/melodyFormat";
-  import { guessMediaMime } from "$lib/utils/mediaMime";
-  import { melodyPack } from "$stores/melodyStore";
-  import { imageStore, selectImage } from "$stores/imageStore";
-  import { mediaStore, type StoredMedia } from "$stores/mediaStore";
   import GuideDialog from "$lib/components/GuideDialog.svelte";
   import { melodyGuide } from "$lib/guides";
+  import { NameFiltering, nameFilterText } from "$api/models";
+  import { saveQuizFile } from "$lib/api/http";
+  import { acceptUpload, acceptUploadMany } from "$lib/utils/file";
+  import { guessMediaMime } from "$lib/utils/mediaMime";
+  import { MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
+  import { builtInThemes, readSavedThemes } from "$lib/visualTheme";
+  import { MECHANICS, SECTION_TITLES, getMechanic, selectableMechanics, type FieldDef, type FieldSection, type FieldValue, type MechanicId } from "$lib/utils/melodyMechanics";
+  import {
+    MELODY_INTRO_MAX, MELODY_ROUND_NAME_MAX, MELODY_SIZE_DANGER, MELODY_SIZE_WARN, countItems, createGroup, createItem, createMelodyBlobV2,
+    createPackDefaults, createRound, estimatePackSize, formatBytes, hasGroups, readMelodyArchive, roundItems, textOf, numberOf, validateMelodyPackV2,
+    type MelodyGroup, type MelodyItem, type MelodyPackV2, type MelodyRound
+  } from "$lib/utils/melodyPackV2";
+  import { melodyPackV2 } from "$stores/melodyStore";
+  import { imageStore, selectImage } from "$stores/imageStore";
+  import { mediaStore, type StoredMedia } from "$stores/mediaStore";
   import { confirmDialog, errorDialog, successDialog } from "$stores/dialogStore.svelte.ts";
-  import { recordError } from "$stores/errorLogStore";
+  import { recordError, saveErrorLog } from "$stores/errorLogStore";
+  import { v4 } from "uuid";
 
   const appState = stateContext.get();
-
-  const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
+  const MAX_FILE_BYTES = 100 * 1024 * 1024;
+  const AUDIO_ACCEPT = "audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac";
+  const MIDI_ACCEPT = ".mid,.midi,audio/midi,audio/x-midi";
+  const SECTIONS: FieldSection[] = ["main", "answer", "extra"];
 
   let saveModal = $state(false);
   let guideVisible = $state(false);
   let saveProgress = $state(0);
   let saveStatus = $state("");
-  let activeId = $state<string | null>(null);
-  let previewingId = $state<string | null>(null);
+  let gameSettingsVisible = $state(false);
+  let newRoundVisible = $state(false);
+  let roundSettingsVisible = $state(false);
+  let roundSettingsId = $state<string | null>(null);
+  let activeItemId = $state<string | null>(null);
+  let collapsed = $state<Record<string, boolean>>({});
+  let previewKey = $state<string | null>(null);
 
-  // ---- helpers -----------------------------------------------------------------------------------------------------
+  // ---- derived -----------------------------------------------------------------------------------------------------
 
-  const activeSong = $derived($melodyPack.songs.find((song) => song.id === activeId) ?? null);
-  const mediaName = (uuid: string | null) => ($mediaStore.find((item) => item.uuid === uuid)?.name ?? "");
-  const maxRounds = $derived(Math.max(1, Math.min(MELODY_MAX_SONGS, $melodyPack.songs.length || 1)));
+  const located = $derived.by((): { round: MelodyRound; group: MelodyGroup; item: MelodyItem } | null => {
+    if (!activeItemId) return null;
+    for (const round of $melodyPackV2.rounds) for (const group of round.groups) {
+      const item = group.items.find((entry) => entry.id === activeItemId);
+      if (item) return { round, group, item };
+    }
+    return null;
+  });
+  const settingsRound = $derived($melodyPackV2.rounds.find((round) => round.id === roundSettingsId) ?? null);
+  const totalItems = $derived(countItems($melodyPackV2));
+  const sizeBytes = $derived(estimatePackSize($melodyPackV2, $mediaStore, $imageStore));
+  const sizeLevel = $derived(sizeBytes >= MELODY_SIZE_DANGER ? "danger" : sizeBytes >= MELODY_SIZE_WARN ? "warn" : "ok");
+  const sizePercent = $derived(Math.min(100, Math.round((sizeBytes / MELODY_SIZE_DANGER) * 100)));
 
-  function update(change: (pack: MelodyPack) => void) {
-    melodyPack.update((pack) => { change(pack); return pack; });
+  const mediaName = (uuid: string) => $mediaStore.find((item) => item.uuid === uuid)?.name ?? "файл не найден";
+  const imageName = (uuid: string) => $imageStore.find((item) => item.uuid === uuid)?.name ?? "картинка не найдена";
+
+  function update(change: (pack: MelodyPackV2) => void) {
+    melodyPackV2.update((pack) => { change(pack); return pack; });
+  }
+  function findItem(pack: MelodyPackV2, itemId: string) {
+    for (const round of pack.rounds) for (const group of round.groups) {
+      const index = group.items.findIndex((entry) => entry.id === itemId);
+      if (index >= 0) return { round, group, index, item: group.items[index] };
+    }
+    return null;
+  }
+  function itemCaption(round: MelodyRound, item: MelodyItem, index: number): string {
+    const def = getMechanic(round.mechanic);
+    const caption = def.itemTitle(item.fields).trim();
+    return caption || `${def.itemLabel} ${index + 1}`;
+  }
+  function clamp(def: FieldDef, raw: unknown): number {
+    const n = Number(raw);
+    const min = def.min ?? 0;
+    const max = def.max ?? Number.MAX_SAFE_INTEGER;
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : (typeof def.def === "number" ? def.def : min);
   }
 
-  function songLabel(song: MelodySong, index: number) {
-    return song.title.trim() || `Мелодия ${index + 1}`;
+  // ---- files -------------------------------------------------------------------------------------------------------
+
+  async function isMidi(file: File): Promise<boolean> {
+    try { return new TextDecoder("latin1").decode(await file.slice(0, 4).arrayBuffer()) === "MThd"; } catch { return false; }
+  }
+
+  async function storeMedia(file: File, kind: "audio" | "midi"): Promise<StoredMedia | null> {
+    if (file.size > MAX_FILE_BYTES) {
+      errorDialog("Файл слишком большой", `«${file.name}» больше ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} МБ. Для игры достаточно короткого фрагмента песни.`);
+      return null;
+    }
+    if (kind === "midi" && !(await isMidi(file))) {
+      errorDialog("Это не MIDI-файл", `«${file.name}» не похож на MIDI. Нужен файл с расширением .mid или .midi.`);
+      return null;
+    }
+    const mime = kind === "midi" ? "audio/midi" : file.type && file.type.startsWith("audio/") ? file.type : guessMediaMime(file.name, "audio");
+    const item: StoredMedia = { uuid: v4(), name: file.name, size: file.size, mime, kind: "audio", blob: new Blob([file], { type: mime }) };
+    mediaStore.update((store) => [...store, item]);
+    return item;
   }
 
   /** "Исполнитель - Название.mp3" -> performer and title */
@@ -58,115 +120,223 @@
     return { artist: "", title: base };
   }
 
-  function storeAudio(file: File): StoredMedia | null {
-    if (file.size > MAX_AUDIO_BYTES) {
-      errorDialog("Файл слишком большой", `«${file.name}» больше ${Math.round(MAX_AUDIO_BYTES / 1024 / 1024)} МБ. Для «Угадай мелодию» достаточно короткого фрагмента песни.`);
-      return null;
-    }
-    const mime = file.type && file.type.startsWith("audio/") ? file.type : guessMediaMime(file.name, "audio");
-    const item: StoredMedia = { uuid: v4(), name: file.name, size: file.size, mime, kind: "audio", blob: new Blob([file], { type: mime }) };
-    mediaStore.update((store) => [...store, item]);
-    return item;
+  // ---- setters -----------------------------------------------------------------------------------------------------
+
+  function setField(itemId: string, key: string, value: FieldValue) {
+    update((pack) => { const found = findItem(pack, itemId); if (found) found.item.fields[key] = value; });
+  }
+  function setRoundProp<K extends "name" | "intro_text" | "intro_image" | "background_audio" | "background_volume" | "theme_id">(roundId: string, key: K, value: MelodyRound[K]) {
+    update((pack) => { const round = pack.rounds.find((entry) => entry.id === roundId); if (round) round[key] = value; });
+  }
+  function setRoundSetting(roundId: string, key: string, value: FieldValue) {
+    update((pack) => { const round = pack.rounds.find((entry) => entry.id === roundId); if (round) round.settings[key] = value; });
+  }
+  function setGroupName(roundId: string, groupId: string, name: string) {
+    update((pack) => { const group = pack.rounds.find((entry) => entry.id === roundId)?.groups.find((entry) => entry.id === groupId); if (group) group.name = name; });
   }
 
-  // ---- songs -------------------------------------------------------------------------------------------------------
+  // ---- rounds ------------------------------------------------------------------------------------------------------
 
-  async function addSongs() {
-    if ($melodyPack.songs.length >= MELODY_MAX_SONGS) {
-      errorDialog("Достигнут предел", `В паке может быть не больше ${MELODY_MAX_SONGS} мелодий.`);
-      return;
-    }
-    const files = await acceptUploadMany("audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac");
-    if (!files || files.length === 0) return;
-    let added = 0;
-    let lastId: string | null = null;
-    for (const file of Array.from(files)) {
-      if ($melodyPack.songs.length + added >= MELODY_MAX_SONGS) break;
-      const media = storeAudio(file);
-      if (!media) continue;
-      const parsed = parseFileName(file.name);
-      const song: MelodySong = { ...createEmptySong(), title: parsed.title, artist: parsed.artist, audio: media.uuid };
-      update((pack) => { pack.songs = [...pack.songs, song]; });
-      lastId = song.id;
-      added += 1;
-    }
-    if (lastId) activeId = lastId;
-    if (added > 0) update((pack) => { pack.rounds = Math.min(Math.max(pack.rounds, Math.min(10, pack.songs.length)), pack.songs.length); });
+  function addRound(mechanic: MechanicId) {
+    const round = createRound(mechanic);
+    update((pack) => { pack.rounds = [...pack.rounds, round]; });
+    newRoundVisible = false;
+    roundSettingsId = round.id;
+    roundSettingsVisible = true;
   }
 
-  function addEmptySong() {
-    if ($melodyPack.songs.length >= MELODY_MAX_SONGS) return;
-    const song = createEmptySong();
-    update((pack) => { pack.songs = [...pack.songs, song]; });
-    activeId = song.id;
-  }
-
-  async function replaceAudio(song: MelodySong) {
-    const file = await acceptUpload("audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac");
-    if (!file) return;
-    const media = storeAudio(file);
-    if (!media) return;
-    stopPreview();
-    update((pack) => { const item = pack.songs.find((entry) => entry.id === song.id); if (item) item.audio = media.uuid; });
-  }
-
-  async function removeSong(song: MelodySong) {
-    const ok = await confirmDialog("Удаление мелодии", `Удалить «${song.title.trim() || "мелодию"}» из пака?`);
+  async function removeRound(round: MelodyRound) {
+    const count = roundItems(round).length;
+    const ok = await confirmDialog("Удаление тура", `Удалить тур «${round.name.trim() || getMechanic(round.mechanic).title}»${count ? ` вместе с вопросами (${count})` : ""}?`);
     if (!ok) return;
     stopPreview();
-    update((pack) => { pack.songs = pack.songs.filter((entry) => entry.id !== song.id); pack.rounds = Math.min(pack.rounds, Math.max(1, pack.songs.length)); });
-    if (activeId === song.id) activeId = null;
+    update((pack) => { pack.rounds = pack.rounds.filter((entry) => entry.id !== round.id); });
+    if (located && located.round.id === round.id) activeItemId = null;
   }
 
-  function moveSong(song: MelodySong, direction: -1 | 1) {
+  function moveRound(round: MelodyRound, direction: -1 | 1) {
     update((pack) => {
-      const index = pack.songs.findIndex((entry) => entry.id === song.id);
+      const index = pack.rounds.findIndex((entry) => entry.id === round.id);
       const target = index + direction;
-      if (index < 0 || target < 0 || target >= pack.songs.length) return;
-      const copy = [...pack.songs];
+      if (index < 0 || target < 0 || target >= pack.rounds.length) return;
+      const copy = [...pack.rounds];
       [copy[index], copy[target]] = [copy[target], copy[index]];
-      pack.songs = copy;
+      pack.rounds = copy;
     });
   }
 
-  async function chooseCover(song: MelodySong) {
-    const image = await selectImage();
-    if (!image) return;
-    update((pack) => { const item = pack.songs.find((entry) => entry.id === song.id); if (item) item.cover = image.uuid; });
+  function shuffleList<T>(list: T[]): T[] {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
   }
 
-  function clearCover(song: MelodySong) {
-    update((pack) => { const item = pack.songs.find((entry) => entry.id === song.id); if (item) item.cover = null; });
-  }
-
-  function setField(song: MelodySong, field: "title" | "artist" | "year" | "hint", value: string) {
-    update((pack) => { const item = pack.songs.find((entry) => entry.id === song.id); if (item) item[field] = value; });
-  }
-
-  function setSeconds(song: MelodySong, field: "start_seconds" | "clip_seconds", value: string) {
-    const seconds = Math.max(0, Math.round(Number(value) || 0));
-    update((pack) => { const item = pack.songs.find((entry) => entry.id === song.id); if (item) item[field] = seconds; });
-  }
-
-  function setExtraAnswers(song: MelodySong, text: string) {
+  /** Shuffles the questions inside every group of the round. The prices of a board keep their places (100, 200, ...). */
+  function shuffleRound(round: MelodyRound) {
     update((pack) => {
-      const item = pack.songs.find((entry) => entry.id === song.id);
-      if (item) item.extra_answers = text.split(/[;\n]/).map((part) => part.trim()).filter(Boolean).slice(0, 10);
+      const target = pack.rounds.find((entry) => entry.id === round.id);
+      if (!target) return;
+      for (const group of target.groups) {
+        const prices = group.items.map((item) => item.fields.price);
+        const mixed = shuffleList(group.items);
+        if (prices.some((price) => typeof price === "number")) mixed.forEach((item, index) => { item.fields.price = prices[index]; });
+        group.items = mixed;
+      }
     });
   }
 
-  function numberOr(value: unknown, fallback: number, min: number, max: number): number {
-    const n = Number(value);
-    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
-  }
+  // ---- groups ------------------------------------------------------------------------------------------------------
 
-  function normalizeSettings() {
+  function addGroup(round: MelodyRound) {
     update((pack) => {
-      pack.guess_time = Math.round(numberOr(pack.guess_time, MELODY_DEFAULT_GUESS_TIME, MELODY_MIN_GUESS_TIME, MELODY_MAX_GUESS_TIME));
-      pack.reveal_time = Math.round(numberOr(pack.reveal_time, 10, 3, 60));
-      pack.rounds = Math.round(numberOr(pack.rounds, 10, 1, Math.max(1, pack.songs.length)));
-      pack.scoring.base_points = Math.round(numberOr(pack.scoring.base_points, 1, 1, 10));
+      const target = pack.rounds.find((entry) => entry.id === round.id);
+      if (target) target.groups = [...target.groups, createGroup(target.mechanic, target.groups.length + 1)];
     });
+  }
+
+  async function removeGroup(round: MelodyRound, group: MelodyGroup) {
+    const def = getMechanic(round.mechanic);
+    if (round.groups.length <= 1) { errorDialog("Нельзя удалить", `В туре должна остаться хотя бы одна запись: ${def.groupLabel?.toLowerCase() ?? "группа"}.`); return; }
+    const ok = await confirmDialog(`Удаление: ${def.groupLabel?.toLowerCase() ?? "группа"}`, `Удалить «${group.name.trim() || def.groupLabel}»${group.items.length ? ` вместе с вопросами (${group.items.length})` : ""}?`);
+    if (!ok) return;
+    stopPreview();
+    update((pack) => { const target = pack.rounds.find((entry) => entry.id === round.id); if (target) target.groups = target.groups.filter((entry) => entry.id !== group.id); });
+    if (located && located.group.id === group.id) activeItemId = null;
+  }
+
+  function moveGroup(round: MelodyRound, group: MelodyGroup, direction: -1 | 1) {
+    update((pack) => {
+      const target = pack.rounds.find((entry) => entry.id === round.id);
+      if (!target) return;
+      const index = target.groups.findIndex((entry) => entry.id === group.id);
+      const to = index + direction;
+      if (index < 0 || to < 0 || to >= target.groups.length) return;
+      const copy = [...target.groups];
+      [copy[index], copy[to]] = [copy[to], copy[index]];
+      target.groups = copy;
+    });
+  }
+
+  // ---- items -------------------------------------------------------------------------------------------------------
+
+  function limitReached(extra = 1): boolean {
+    if (totalItems + extra > $melodyPackV2.max_questions) {
+      errorDialog("Достигнут предел", `В игре может быть не больше ${$melodyPackV2.max_questions} вопросов. Увеличить предел можно в «Настройках игры» (не больше ${MAX_QUESTIONS}).`);
+      return true;
+    }
+    return false;
+  }
+
+  function addItem(round: MelodyRound, group: MelodyGroup) {
+    if (limitReached()) return;
+    const item = createItem(round.mechanic, group.items.length);
+    update((pack) => { const target = pack.rounds.find((entry) => entry.id === round.id)?.groups.find((entry) => entry.id === group.id); if (target) target.items = [...target.items, item]; });
+    activeItemId = item.id;
+  }
+
+  /** The first required file field of the mechanic: the melody (or the MIDI) that makes a question. */
+  function primaryFile(round: MelodyRound): FieldDef | null {
+    return getMechanic(round.mechanic).itemFields.find((def) => (def.kind === "audio" || def.kind === "midi") && def.required) ?? null;
+  }
+
+  async function addFiles(round: MelodyRound, group: MelodyGroup) {
+    const primary = primaryFile(round);
+    if (!primary) return;
+    const kind = primary.kind === "midi" ? "midi" : "audio";
+    const files = await acceptUploadMany(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT);
+    if (!files || files.length === 0) return;
+    let lastId: string | null = null;
+    let added = 0;
+    for (const file of Array.from(files)) {
+      if (limitReached(added + 1)) break;
+      const media = await storeMedia(file, kind);
+      if (!media) continue;
+      const item = createItem(round.mechanic, group.items.length + added);
+      item.fields[primary.key] = media.uuid;
+      const parsed = parseFileName(file.name);
+      if ("answer_title" in item.fields && !textOf(item.fields, "answer_title")) item.fields.answer_title = parsed.title;
+      if ("answer_artist" in item.fields && !textOf(item.fields, "answer_artist")) item.fields.answer_artist = parsed.artist;
+      update((pack) => { const target = pack.rounds.find((entry) => entry.id === round.id)?.groups.find((entry) => entry.id === group.id); if (target) target.items = [...target.items, item]; });
+      lastId = item.id;
+      added += 1;
+    }
+    if (lastId) activeItemId = lastId;
+  }
+
+  async function removeItem(round: MelodyRound, item: MelodyItem, index: number) {
+    const ok = await confirmDialog("Удаление вопроса", `Удалить «${itemCaption(round, item, index)}»?`);
+    if (!ok) return;
+    stopPreview();
+    update((pack) => { for (const r of pack.rounds) for (const g of r.groups) g.items = g.items.filter((entry) => entry.id !== item.id); });
+    if (activeItemId === item.id) activeItemId = null;
+  }
+
+  function moveItem(itemId: string, direction: -1 | 1) {
+    update((pack) => {
+      const found = findItem(pack, itemId);
+      if (!found) return;
+      const to = found.index + direction;
+      if (to < 0 || to >= found.group.items.length) return;
+      const copy = [...found.group.items];
+      [copy[found.index], copy[to]] = [copy[to], copy[found.index]];
+      found.group.items = copy;
+    });
+  }
+
+  /** Moves a question into another category / set / round of the same mechanic. */
+  function moveItemToGroup(itemId: string, targetGroupId: string) {
+    if (!targetGroupId) return;
+    update((pack) => {
+      const found = findItem(pack, itemId);
+      if (!found) return;
+      const target = pack.rounds.flatMap((round) => round.groups).find((group) => group.id === targetGroupId);
+      if (!target || target.id === found.group.id) return;
+      found.group.items = found.group.items.filter((entry) => entry.id !== itemId);
+      target.items = [...target.items, found.item];
+    });
+  }
+
+  function moveTargets(round: MelodyRound) {
+    const result: { id: string; label: string }[] = [];
+    for (const other of $melodyPackV2.rounds) {
+      if (other.mechanic !== round.mechanic) continue;
+      for (const group of other.groups) {
+        result.push({ id: group.id, label: `${other.name.trim() || getMechanic(other.mechanic).title}${hasGroups(other) ? ` / ${group.name.trim() || getMechanic(other.mechanic).groupLabel}` : ""}` });
+      }
+    }
+    return result;
+  }
+
+  async function pickFile(itemId: string, def: FieldDef) {
+    if (def.kind === "image") {
+      const image = await selectImage();
+      if (image) setField(itemId, def.key, image.uuid);
+      return;
+    }
+    const kind = def.kind === "midi" ? "midi" : "audio";
+    const file = await acceptUpload(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT);
+    if (!file) return;
+    const media = await storeMedia(file, kind);
+    if (!media) return;
+    stopPreview();
+    setField(itemId, def.key, media.uuid);
+  }
+
+  async function pickRoundMedia(round: MelodyRound, what: "image" | "audio") {
+    if (what === "image") {
+      const image = await selectImage();
+      if (image) setRoundProp(round.id, "intro_image", image.uuid);
+      return;
+    }
+    const file = await acceptUpload(AUDIO_ACCEPT);
+    if (!file) return;
+    const media = await storeMedia(file, "audio");
+    if (!media) return;
+    stopPreview();
+    setRoundProp(round.id, "background_audio", media.uuid);
   }
 
   // ---- listening ---------------------------------------------------------------------------------------------------
@@ -179,24 +349,24 @@
     if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
     if (previewAudio) { previewAudio.pause(); previewAudio = null; }
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
-    previewingId = null;
+    previewKey = null;
   }
 
-  async function togglePreview(song: MelodySong) {
-    if (previewingId === song.id) { stopPreview(); return; }
+  async function togglePreview(key: string, uuid: string, startSeconds = 0, clipSeconds = 0, volume = 1) {
+    if (previewKey === key) { stopPreview(); return; }
     stopPreview();
-    const media = $mediaStore.find((item) => item.uuid === song.audio);
-    if (!media) { errorDialog("Нет аудиофайла", "Добавьте аудиофайл этой мелодии."); return; }
+    const media = $mediaStore.find((item) => item.uuid === uuid);
+    if (!media) { errorDialog("Нет файла", "Добавьте файл заново."); return; }
     previewUrl = URL.createObjectURL(media.blob);
     const audio = new Audio(previewUrl);
+    audio.volume = Math.min(1, Math.max(0, volume));
     previewAudio = audio;
-    previewingId = song.id;
+    previewKey = key;
     audio.onended = () => stopPreview();
     try {
-      audio.currentTime = Math.max(0, song.start_seconds);
+      audio.currentTime = Math.max(0, startSeconds);
       await audio.play();
-      const seconds = song.clip_seconds > 0 ? song.clip_seconds : $melodyPack.guess_time;
-      previewTimer = setTimeout(stopPreview, seconds * 1000);
+      if (clipSeconds > 0) previewTimer = setTimeout(stopPreview, clipSeconds * 1000);
     } catch {
       stopPreview();
       errorDialog("Не удалось воспроизвести", "Браузер не смог проиграть этот файл. Проверьте, что это MP3, WAV, OGG или M4A.");
@@ -205,16 +375,27 @@
 
   onDestroy(stopPreview);
 
+  // ---- game settings -----------------------------------------------------------------------------------------------
+
+  function normalizeGameSettings() {
+    update((pack) => {
+      const players = Math.round(Number(pack.max_players));
+      pack.max_players = Number.isFinite(players) ? Math.min(MAX_MAX_PLAYERS, Math.max(MIN_MAX_PLAYERS, players)) : MIN_MAX_PLAYERS;
+      const questions = Math.round(Number(pack.max_questions));
+      pack.max_questions = Number.isFinite(questions) ? Math.min(MAX_QUESTIONS, Math.max(1, questions)) : MAX_QUESTIONS;
+    });
+  }
+
   // ---- open / save -------------------------------------------------------------------------------------------------
 
   async function openPack() {
     const file = await acceptUpload(".quizler");
     if (!file) return;
     try {
-      const loaded = await loadMelodyBlob(file);
+      const loaded = await readMelodyArchive(file);
       stopPreview();
-      melodyPack.set(loaded);
-      activeId = loaded.songs[0]?.id ?? null;
+      melodyPackV2.set(loaded);
+      activeItemId = roundItems(loaded.rounds[0] ?? createRound("classic"))[0]?.id ?? null;
     } catch (error) {
       recordError("Не удалось открыть пак мелодий", error, { fileName: file.name });
       errorDialog("Не удалось открыть пак", error instanceof Error ? error.message : "Файл повреждён или имеет неверный формат");
@@ -222,51 +403,52 @@
   }
 
   async function newPack() {
-    if ($melodyPack.songs.length > 0 || $melodyPack.name.trim()) {
+    if ($melodyPackV2.rounds.length > 0 || $melodyPackV2.name.trim()) {
       const ok = await confirmDialog("Новый пак", "Текущий пак будет закрыт. Несохранённые изменения пропадут. Продолжить?");
       if (!ok) return;
     }
     stopPreview();
-    melodyPack.set(createMelodyDefaults());
+    melodyPackV2.set(createPackDefaults());
     imageStore.set([]);
     mediaStore.set([]);
-    activeId = null;
+    activeItemId = null;
+  }
+
+  function problemsText(problems: string[]): string {
+    const shown = problems.slice(0, 8).map((line) => `• ${line}`).join("\n");
+    return problems.length > 8 ? `${shown}\n…и ещё ${problems.length - 8}` : shown;
   }
 
   function startSave() {
-    const problem = validateMelodyPack($melodyPack, $mediaStore);
-    if (problem) {
-      errorDialog("Нельзя сохранить пак", problem);
-      return;
-    }
+    const problems = validateMelodyPackV2($melodyPackV2, $mediaStore, $imageStore);
+    if (problems.length > 0) { errorDialog("Нельзя сохранить пак", problemsText(problems)); return; }
     saveModal = true;
   }
 
   async function saveExport(folder: string, fileName: string, authorNick: string) {
-    const problem = validateMelodyPack($melodyPack, $mediaStore);
-    if (problem) throw new Error(problem);
+    const problems = validateMelodyPackV2($melodyPackV2, $mediaStore, $imageStore);
+    if (problems.length > 0) throw new Error(problemsText(problems));
     if (authorNick.trim()) update((pack) => { pack.author_nick = authorNick.trim(); });
     let stage = "Подготовка аудио и изображений";
     saveProgress = 0;
     saveStatus = stage;
     try {
-      const blob = await createMelodyBlob($melodyPack, $imageStore, $mediaStore, (percent) => {
+      const blob = await createMelodyBlobV2($melodyPackV2, $imageStore, $mediaStore, (percent) => {
         saveProgress = percent;
         saveStatus = percent < 100 ? "Подготовка файла…" : "Передача файла на сохранение…";
       });
       stage = "Запись файла в выбранную папку";
       saveStatus = stage;
-      const path = await saveQuizFile(blob, folder, fileName, (percent) => {
-        saveProgress = percent;
-        saveStatus = "Сохранение файла…";
-      });
+      const path = await saveQuizFile(blob, folder, fileName, (percent) => { saveProgress = percent; saveStatus = "Сохранение файла…"; });
       successDialog("Пак мелодий сохранён", `Файл сохранён:\n${path}`);
     } catch (error) {
-      recordError("Не удалось сохранить пак мелодий", error, { stage, fileName, songs: $melodyPack.songs.length });
+      recordError("Не удалось сохранить пак мелодий", error, { stage, fileName, rounds: $melodyPackV2.rounds.length, items: totalItems });
       saveStatus = `Ошибка: ${stage}`;
       throw new Error(`${stage}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+
+  const themeList = () => [...builtInThemes(), ...readSavedThemes()];
 </script>
 
 <main class="melody-editor">
@@ -275,141 +457,337 @@
     <button class="btn btn--icon" onclick={openPack}><Import /><span>Открыть пак</span></button>
     <button class="btn btn--icon" onclick={startSave}><Export /><span>Сохранить пак...</span></button>
     <button class="btn btn--icon" onclick={newPack}><span>＋ Новый пак</span></button>
+    <button class="btn btn--icon" onclick={saveErrorLog}><span>🛠 Журнал ошибок</span></button>
     <button class="btn btn--icon" type="button" onclick={() => (guideVisible = true)} title="Пошаговая инструкция по созданию пака"><span>📘 Инструкция</span></button>
+    <button class="btn btn--icon" type="button" onclick={() => (gameSettingsVisible = true)}><span>⚙ Настройки игры</span></button>
   </header>
 
   <div class="layout">
-    <!-- LEFT: pack settings and the list of melodies -->
+    <!-- LEFT: counters and the rounds with their questions -->
     <aside class="side">
       <section class="card">
-        <h2>🎵 Пак «Угадай мелодию»</h2>
-        <label class="field"><span>Название пака</span><input class="input" maxlength="70" bind:value={$melodyPack.name} placeholder="Например: Хиты 90-х" /></label>
-        <label class="field"><span>Описание</span><input class="input" maxlength="150" bind:value={$melodyPack.description} placeholder="Кратко о паке" /></label>
+        <h2>🎵 {$melodyPackV2.name.trim() || "Новая игра «Угадай мелодию»"}</h2>
+        <div class="stat-row">
+          <span>Вопросов</span>
+          <b class:over={totalItems > $melodyPackV2.max_questions}>{totalItems} из {$melodyPackV2.max_questions}</b>
+        </div>
+        <div class="stat-row"><span>Игроков не больше</span><b>{$melodyPackV2.max_players}</b></div>
+        <div class="size-box" class:size-box--warn={sizeLevel === "warn"} class:size-box--danger={sizeLevel === "danger"}>
+          <div class="stat-row"><span>Размер пака</span><b>{formatBytes(sizeBytes)}</b></div>
+          <div class="size-bar"><div class="size-fill" style={`width:${sizePercent}%`}></div></div>
+          {#if sizeLevel === "warn"}
+            <p class="size-note">Пак получается тяжёлым: он дольше сохраняется и загружается. Сожмите mp3 (128 кбит/с достаточно) или обрежьте длинные файлы.</p>
+          {:else if sizeLevel === "danger"}
+            <p class="size-note">Очень большой пак (больше {formatBytes(MELODY_SIZE_DANGER)}): возможны долгая загрузка и ошибки на слабом компьютере. Рекомендуем сжать музыку.</p>
+          {/if}
+        </div>
+        <button class="btn btn--primary" onclick={() => (newRoundVisible = true)}>📁 Новый тур</button>
       </section>
 
-      <section class="card">
-        <h3>Правила игры</h3>
-        <div class="grid2">
-          <label class="field"><span>Время на мелодию, сек <HelpTooltip id="melody-guess-time" text={`От ${MELODY_MIN_GUESS_TIME} до ${MELODY_MAX_GUESS_TIME} секунд. Столько играет мелодия и столько у участников есть, чтобы её угадать.`} /></span><input class="input" type="number" min={MELODY_MIN_GUESS_TIME} max={MELODY_MAX_GUESS_TIME} bind:value={$melodyPack.guess_time} onchange={normalizeSettings} /></label>
-          <label class="field"><span>Показ ответа, сек</span><input class="input" type="number" min="3" max="60" bind:value={$melodyPack.reveal_time} onchange={normalizeSettings} /></label>
-          <label class="field"><span>Сколько мелодий в игре <HelpTooltip id="melody-rounds" text="Если в паке больше мелодий, чем нужно для игры, каждый раз выбираются случайные." /></span><input class="input" type="number" min="1" max={maxRounds} bind:value={$melodyPack.rounds} onchange={normalizeSettings} /></label>
-          <label class="field"><span>Баллов за ответ</span><input class="input" type="number" min="1" max="10" bind:value={$melodyPack.scoring.base_points} onchange={normalizeSettings} /></label>
-        </div>
-        <label class="check"><input type="checkbox" bind:checked={$melodyPack.artist_hint} /> Сразу показывать исполнителя (подсказка)</label>
-        <label class="check"><input type="checkbox" bind:checked={$melodyPack.letter_hints} /> Открывать буквы названия по ходу раунда</label>
-        {#if $melodyPack.letter_hints}<label class="check check--sub"><input type="checkbox" bind:checked={$melodyPack.letter_random} /> Буквы открываются в случайном порядке</label>{/if}
-        <label class="check"><input type="checkbox" bind:checked={$melodyPack.scoring.speed_bonus} /> Бонус за скорость (+2 в первую четверть времени, +1 во вторую)</label>
-        <label class="check"><input type="checkbox" bind:checked={$melodyPack.scoring.streak_bonus} /> Бонус +1 за третий верный ответ подряд</label>
-      </section>
+      {#each $melodyPackV2.rounds as round, roundIndex (round.id)}
+        {@const def = getMechanic(round.mechanic)}
+        <section class="round">
+          <header class="round-head">
+            <button class="round-title" type="button" onclick={() => (collapsed[round.id] = !collapsed[round.id])} title="Свернуть или развернуть тур">
+              <span>{collapsed[round.id] ? "▸" : "▾"}</span>
+              <span class="round-icon">{def.icon}</span>
+              <span class="round-name"><b>{roundIndex + 1}. {round.name.trim() || def.title}</b><small>{def.title} · вопросов {roundItems(round).length}{def.groupLabel ? ` · ${def.groupLabelPlural?.toLowerCase()} ${round.groups.length}` : ""}</small></span>
+            </button>
+            <div class="tools">
+              <button class="mini" type="button" title="Настройки тура" onclick={() => { roundSettingsId = round.id; roundSettingsVisible = true; }}>⚙</button>
+              <button class="mini" type="button" title="Перемешать вопросы внутри тура" onclick={() => shuffleRound(round)}>🔀</button>
+              <button class="mini" type="button" title="Тур выше" disabled={roundIndex === 0} onclick={() => moveRound(round, -1)}>▲</button>
+              <button class="mini" type="button" title="Тур ниже" disabled={roundIndex === $melodyPackV2.rounds.length - 1} onclick={() => moveRound(round, 1)}>▼</button>
+              <button class="mini mini--danger" type="button" title="Удалить тур" onclick={() => removeRound(round)}>🗑</button>
+            </div>
+          </header>
 
-      <section class="card songs">
-        <div class="songs__head">
-          <h3>Мелодии: {$melodyPack.songs.length} / {MELODY_MAX_SONGS}</h3>
-        </div>
-        <div class="songs__buttons">
-          <button class="btn" onclick={addSongs}>🎵 Добавить файлы…</button>
-          <button class="btn" onclick={addEmptySong}>＋ Пустая мелодия</button>
-        </div>
-        {#if $melodyPack.songs.length === 0}
-          <p class="hint">Нажмите «Добавить файлы…» и выберите сразу несколько MP3. Название и исполнитель возьмутся из имени файла вида «Исполнитель - Название.mp3».</p>
-        {/if}
-        <ol class="song-list">
-          {#each $melodyPack.songs as song, index (song.id)}
-            <li class:active={song.id === activeId} class:incomplete={!song.title.trim() || !song.audio}>
-              <button type="button" class="song-pick" onclick={() => (activeId = song.id)}>
-                <span class="song-num">{index + 1}</span>
-                <span class="song-name">{songLabel(song, index)}{#if song.artist.trim()}<small>{song.artist}</small>{/if}</span>
-                {#if !song.audio}<span class="song-warn" title="Нет аудио">⚠</span>{/if}
-              </button>
-              <button type="button" class="mini" title="Выше" onclick={() => moveSong(song, -1)} disabled={index === 0}>↑</button>
-              <button type="button" class="mini" title="Ниже" onclick={() => moveSong(song, 1)} disabled={index === $melodyPack.songs.length - 1}>↓</button>
-            </li>
-          {/each}
-        </ol>
-      </section>
+          {#if !collapsed[round.id]}
+            {#each round.groups as group, groupIndex (group.id)}
+              {#if def.groupLabel}
+                <div class="group-head">
+                  <input class="input group-name" maxlength="60" value={group.name} placeholder={`${def.groupLabel} (название)`} oninput={(event) => setGroupName(round.id, group.id, event.currentTarget.value)} />
+                  <div class="tools">
+                    <button class="mini" type="button" title="Выше" disabled={groupIndex === 0} onclick={() => moveGroup(round, group, -1)}>▲</button>
+                    <button class="mini" type="button" title="Ниже" disabled={groupIndex === round.groups.length - 1} onclick={() => moveGroup(round, group, 1)}>▼</button>
+                    <button class="mini mini--danger" type="button" title="Удалить" onclick={() => removeGroup(round, group)}>🗑</button>
+                  </div>
+                </div>
+              {/if}
+              <ul class="item-list">
+                {#each group.items as item, itemIndex (item.id)}
+                  <li class:active={activeItemId === item.id}>
+                    <button class="item-pick" type="button" onclick={() => (activeItemId = item.id)}>
+                      <span class="item-num">{itemIndex + 1}</span>
+                      <span class="item-name">{itemCaption(round, item, itemIndex)}{#if typeof item.fields.price === "number"} <small>· {item.fields.price}</small>{/if}</span>
+                    </button>
+                    <button class="mini" type="button" title="Выше" disabled={itemIndex === 0} onclick={() => moveItem(item.id, -1)}>▲</button>
+                    <button class="mini" type="button" title="Ниже" disabled={itemIndex === group.items.length - 1} onclick={() => moveItem(item.id, 1)}>▼</button>
+                    <button class="mini mini--danger" type="button" title="Удалить" onclick={() => removeItem(round, item, itemIndex)}>🗑</button>
+                  </li>
+                {/each}
+              </ul>
+              <div class="add-row">
+                <button class="btn" type="button" onclick={() => addItem(round, group)}>＋ {def.itemLabel}</button>
+                {#if primaryFile(round)}<button class="btn" type="button" onclick={() => addFiles(round, group)}>📂 Добавить файлы…</button>{/if}
+              </div>
+            {/each}
+            {#if def.groupLabel}
+              <div class="add-row"><button class="btn" type="button" onclick={() => addGroup(round)}>＋ {def.groupLabel}</button></div>
+              {#if round.mechanic === "marathon"}<p class="hint">Игроков в игре не больше, чем наборов. Если игроков окажется больше, тур будет пропущен.</p>{/if}
+            {/if}
+          {/if}
+        </section>
+      {/each}
+
+      {#if $melodyPackV2.rounds.length === 0}
+        <section class="card empty"><h3>В игре пока нет туров</h3><p class="hint">Нажмите «Новый тур», выберите механику тура и настройте его. Потом наполните тур вопросами.</p></section>
+      {/if}
     </aside>
 
-    <!-- RIGHT: the chosen melody -->
+    <!-- RIGHT: the question that is chosen -->
     <section class="editor">
-      {#if activeSong}
-        {@const song = activeSong}
+      {#if located}
+        {@const round = located.round}
+        {@const def = getMechanic(round.mechanic)}
+        {@const item = located.item}
+        {@const position = located.group.items.findIndex((entry) => entry.id === item.id)}
         <div class="card">
-          <h2>Мелодия {$melodyPack.songs.findIndex((entry) => entry.id === song.id) + 1}</h2>
-
-          <div class="audio-row">
-            <button class="btn" onclick={() => togglePreview(song)} disabled={!song.audio}>{previewingId === song.id ? "⏹ Остановить" : "▶ Прослушать"}</button>
-            <button class="btn" onclick={() => replaceAudio(song)}>{song.audio ? "Заменить аудио" : "Добавить аудио"}</button>
-            <span class="audio-name">{song.audio ? mediaName(song.audio) || "файл добавлен" : "Аудио не добавлено"}</span>
-          </div>
-
-          <label class="field"><span>Название мелодии (правильный ответ) *</span><input class="input" maxlength="100" value={song.title} oninput={(event) => setField(song, "title", event.currentTarget.value)} placeholder="Например: Группа крови" /></label>
-          <div class="grid2">
-            <label class="field"><span>Исполнитель</span><input class="input" maxlength="100" value={song.artist} oninput={(event) => setField(song, "artist", event.currentTarget.value)} placeholder="Например: Кино" /></label>
-            <label class="field"><span>Год</span><input class="input" maxlength="10" value={song.year} oninput={(event) => setField(song, "year", event.currentTarget.value)} placeholder="1988" /></label>
-          </div>
-          <label class="field"><span>Подсказка для участников <HelpTooltip id="melody-hint" text="Короткая подсказка, которая показывается во время игры, например «из мультфильма» или «рок-баллада»." /></span><input class="input" maxlength="100" value={song.hint} oninput={(event) => setField(song, "hint", event.currentTarget.value)} placeholder="Например: песня из фильма" /></label>
-          <label class="field"><span>Другие принимаемые ответы <HelpTooltip id="melody-extra" text="Через точку с запятой. Ответ засчитывается, если совпал с названием, исполнителем или любым из этих вариантов. Мелкие опечатки, регистр и «ё» не мешают." /></span><input class="input" value={song.extra_answers.join("; ")} onchange={(event) => setExtraAnswers(song, event.currentTarget.value)} placeholder="Например: Звезда по имени Солнце; Кино" /></label>
-
-          <div class="grid2">
-            <label class="field"><span>Начать с секунды <HelpTooltip id="melody-start" text="С какой секунды файла начинает играть мелодия. Удобно, чтобы пропустить длинное вступление." /></span><input class="input" type="number" min="0" step="1" value={song.start_seconds} onchange={(event) => setSeconds(song, "start_seconds", event.currentTarget.value)} /></label>
-            <label class="field"><span>Длина фрагмента, сек (0 = всё время раунда)</span><input class="input" type="number" min="0" step="1" value={song.clip_seconds} onchange={(event) => setSeconds(song, "clip_seconds", event.currentTarget.value)} /></label>
-          </div>
-
-          <div class="cover-row">
-            <div class="cover-preview">
-              {#if song.cover}<QuPreviewImage uuid={song.cover} fit={ImageFit.Cover} />{:else}<span>Без обложки</span>{/if}
+          <div class="editor-head">
+            <div>
+              <small>{def.icon} {round.name.trim() || def.title}{def.groupLabel ? ` · ${located.group.name.trim() || def.groupLabel}` : ""}</small>
+              <h2>{def.itemLabel} {position + 1}</h2>
             </div>
-            <div class="cover-actions">
-              <p class="hint">Обложка показывается вместе с ответом, когда мелодия угадана или время вышло.</p>
-              <button class="btn" onclick={() => chooseCover(song)}>🖼 {song.cover ? "Заменить обложку" : "Добавить обложку"}</button>
-              {#if song.cover}<button class="btn" onclick={() => clearCover(song)}>Убрать обложку</button>{/if}
+            <div class="tools">
+              {#if moveTargets(round).length > 1}
+                <select class="input" title="Перенести вопрос" onchange={(event) => { moveItemToGroup(item.id, event.currentTarget.value); event.currentTarget.value = ""; }}>
+                  <option value="">Перенести в…</option>
+                  {#each moveTargets(round) as target (target.id)}{#if target.id !== located.group.id}<option value={target.id}>{target.label}</option>{/if}{/each}
+                </select>
+              {/if}
+              <button class="btn btn--danger" type="button" onclick={() => removeItem(round, item, position)}>🗑 Удалить</button>
             </div>
           </div>
-
-          <div class="danger-row"><button class="btn btn--danger" onclick={() => removeSong(song)}>🗑 Удалить мелодию</button></div>
+          <p class="hint"><b>Правила тура:</b> {def.rules}</p>
         </div>
+
+        {#each SECTIONS as section (section)}
+          {@const defs = def.itemFields.filter((field) => field.section === section)}
+          {#if defs.length > 0}
+            <div class="card">
+              <h3>{SECTION_TITLES[section]}</h3>
+              {#each defs as field (field.key)}
+                {@const value = item.fields[field.key]}
+                <div class="field">
+                  {#if field.kind === "bool"}
+                    <label class="check"><input type="checkbox" checked={value === true} onchange={(event) => setField(item.id, field.key, event.currentTarget.checked)} /> <span>{field.label}</span></label>
+                  {:else}
+                    <span class="fname">{field.label}{#if field.required}<b class="req"> *</b>{/if}</span>
+                    {#if field.kind === "text"}
+                      <input class="input" maxlength={field.maxLength} placeholder={field.placeholder ?? ""} value={typeof value === "string" ? value : ""} oninput={(event) => setField(item.id, field.key, event.currentTarget.value)} />
+                    {:else if field.kind === "textarea"}
+                      <textarea class="input" rows="3" maxlength={field.maxLength} placeholder={field.placeholder ?? ""} value={typeof value === "string" ? value : ""} oninput={(event) => setField(item.id, field.key, event.currentTarget.value)}></textarea>
+                    {:else if field.kind === "number"}
+                      <input class="input num" type="number" min={field.min} max={field.max} value={typeof value === "number" ? value : ""} oninput={(event) => { const n = Number(event.currentTarget.value); if (Number.isFinite(n)) setField(item.id, field.key, n); }} onchange={(event) => { const fixed = clamp(field, event.currentTarget.value); event.currentTarget.value = String(fixed); setField(item.id, field.key, fixed); }} />
+                    {:else}
+                      <div class="media-row">
+                        <button class="btn" type="button" onclick={() => pickFile(item.id, field)}>{field.kind === "image" ? (value ? "🖼 Заменить" : "🖼 Выбрать картинку") : field.kind === "midi" ? (value ? "🎹 Заменить MIDI" : "🎹 Добавить MIDI") : (value ? "🎵 Заменить файл" : "🎵 Добавить файл")}</button>
+                        {#if typeof value === "string" && value}
+                          <span class="media-name">{field.kind === "image" ? imageName(value) : mediaName(value)}</span>
+                          {#if field.kind === "audio"}
+                            <button class="btn" type="button" onclick={() => togglePreview(`${item.id}:${field.key}`, value, field.key === "audio" ? numberOf(item.fields, "start_seconds") : 0, field.key === "audio" ? numberOf(item.fields, "clip_seconds") : 0)}>{previewKey === `${item.id}:${field.key}` ? "⏹ Стоп" : "▶ Слушать"}</button>
+                          {/if}
+                          <button class="btn" type="button" onclick={() => setField(item.id, field.key, null)}>Убрать</button>
+                        {/if}
+                      </div>
+                    {/if}
+                  {/if}
+                  {#if field.help}<small class="help">{field.help}</small>{/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {/each}
       {:else}
-        <div class="card empty"><h2>Выберите мелодию</h2><p>Выберите мелодию слева или добавьте новые файлы.</p></div>
+        <div class="card empty">
+          <h2>Выберите вопрос</h2>
+          <p class="hint">Порядок работы: 1. «Новый тур» и выбор механики. 2. Настройка тура (название, подводка, музыка, тема, правила механики). 3. Вопросы тура: сначала главное, потом правильный ответ, потом дополнительное.</p>
+        </div>
       {/if}
     </section>
   </div>
 </main>
 
+<!-- choice of the mechanic of a new round -->
+<FloatingModal bind:visible={newRoundVisible}>
+  <div class="modal">
+    <h2>Выберите механику тура</h2>
+    <p class="hint">Механику потом не поменять, но тур можно удалить и создать заново.</p>
+    <div class="mech-grid">
+      {#each selectableMechanics() as mechanic (mechanic.id)}
+        <button class="mech-card" type="button" onclick={() => addRound(mechanic.id)}>
+          <span class="mech-icon">{mechanic.icon}</span>
+          <b>{mechanic.title}</b>
+          <small>{mechanic.summary}</small>
+        </button>
+      {/each}
+    </div>
+  </div>
+</FloatingModal>
+
+<!-- settings of a round -->
+<FloatingModal bind:visible={roundSettingsVisible}>
+  {#if settingsRound}
+    {@const round = settingsRound}
+    {@const def = getMechanic(round.mechanic)}
+    <div class="modal">
+      <h2>{def.icon} Настройки тура</h2>
+      <p class="hint"><b>{def.title}.</b> {def.summary}</p>
+
+      <label class="field"><span class="fname">Название тура <b class="req">*</b></span>
+        <input class="input" maxlength={MELODY_ROUND_NAME_MAX} value={round.name} oninput={(event) => setRoundProp(round.id, "name", event.currentTarget.value)} />
+      </label>
+
+      {#each def.roundFields as field (field.key)}
+        {@const value = round.settings[field.key]}
+        <div class="field">
+          {#if field.kind === "bool"}
+            <label class="check"><input type="checkbox" checked={value === true} onchange={(event) => setRoundSetting(round.id, field.key, event.currentTarget.checked)} /> <span>{field.label}</span></label>
+          {:else}
+            <span class="fname">{field.label}</span>
+            <input class="input num" type="number" min={field.min} max={field.max} value={typeof value === "number" ? value : ""} oninput={(event) => { const n = Number(event.currentTarget.value); if (Number.isFinite(n)) setRoundSetting(round.id, field.key, n); }} onchange={(event) => { const fixed = clamp(field, event.currentTarget.value); event.currentTarget.value = String(fixed); setRoundSetting(round.id, field.key, fixed); }} />
+          {/if}
+          {#if field.help}<small class="help">{field.help}</small>{/if}
+        </div>
+      {/each}
+
+      <label class="field"><span class="fname">Визуальная тема тура</span>
+        <select class="input" value={round.theme_id} onchange={(event) => setRoundProp(round.id, "theme_id", event.currentTarget.value)}>
+          <option value="">Как в игре (по умолчанию)</option>
+          {#each themeList() as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+        </select>
+      </label>
+
+      <label class="field"><span class="fname">Подводка тура (прочитает ведущий)</span>
+        <textarea class="input" rows="4" maxlength={MELODY_INTRO_MAX} value={round.intro_text} oninput={(event) => setRoundProp(round.id, "intro_text", event.currentTarget.value)}></textarea>
+        <small class="help">Если оставить поле пустым, слайд подводки на проекторе не показывается. Правила тура появятся на экране автоматически после подводки.</small>
+      </label>
+
+      <div class="field"><span class="fname">Картинка к подводке</span>
+        <div class="media-row">
+          <button class="btn" type="button" onclick={() => pickRoundMedia(round, "image")}>{round.intro_image ? "🖼 Заменить" : "🖼 Выбрать картинку"}</button>
+          {#if round.intro_image}<span class="media-name">{imageName(round.intro_image)}</span><button class="btn" type="button" onclick={() => setRoundProp(round.id, "intro_image", null)}>Убрать</button>{/if}
+        </div>
+      </div>
+
+      <div class="field"><span class="fname">Фоновая музыка тура</span>
+        <div class="media-row">
+          <button class="btn" type="button" onclick={() => pickRoundMedia(round, "audio")}>{round.background_audio ? "🎵 Заменить" : "🎵 Добавить файл"}</button>
+          {#if round.background_audio}
+            <span class="media-name">{mediaName(round.background_audio)}</span>
+            <button class="btn" type="button" onclick={() => togglePreview(`${round.id}:bg`, round.background_audio ?? "", 0, 0, round.background_volume / 100)}>{previewKey === `${round.id}:bg` ? "⏹ Стоп" : "▶ Слушать"}</button>
+            <button class="btn" type="button" onclick={() => { stopPreview(); setRoundProp(round.id, "background_audio", null); }}>Убрать</button>
+          {/if}
+        </div>
+        <label class="volume-row"><span>Громкость: {round.background_volume}%</span>
+          <input type="range" min="0" max="100" step="5" value={round.background_volume} oninput={(event) => { const v = Number(event.currentTarget.value); setRoundProp(round.id, "background_volume", v); if (previewAudio) previewAudio.volume = v / 100; }} />
+        </label>
+        <small class="help">Звучит во время подводки и правил тура.</small>
+      </div>
+
+      <div class="modal-actions"><button class="btn btn--primary" type="button" onclick={() => { stopPreview(); roundSettingsVisible = false; }}>Готово</button></div>
+    </div>
+  {/if}
+</FloatingModal>
+
+<!-- settings of the whole game -->
+<FloatingModal bind:visible={gameSettingsVisible}>
+  <div class="modal">
+    <h2>⚙ Настройки игры</h2>
+    <label class="field"><span class="fname">Название игры <b class="req">*</b></span>
+      <input class="input" maxlength="70" bind:value={$melodyPackV2.name} placeholder="Например: Хиты 90-х" />
+    </label>
+    <label class="field"><span class="fname">Описание</span>
+      <input class="input" maxlength="150" bind:value={$melodyPackV2.description} placeholder="Кратко об игре" />
+    </label>
+    <label class="field"><span class="fname">Максимум игроков <HelpTooltip id="melody-max-players" text={`От ${MIN_MAX_PLAYERS} до ${MAX_MAX_PLAYERS}. Как в викторине: больше участников подключиться не сможет.`} /></span>
+      <input class="input num" type="number" min={MIN_MAX_PLAYERS} max={MAX_MAX_PLAYERS} bind:value={$melodyPackV2.max_players} onchange={normalizeGameSettings} />
+    </label>
+    <label class="field"><span class="fname">Максимум вопросов в игре <HelpTooltip id="melody-max-questions" text={`Не больше ${MAX_QUESTIONS}, как в викторине. Считаются все вопросы всех туров.`} /></span>
+      <input class="input num" type="number" min="1" max={MAX_QUESTIONS} bind:value={$melodyPackV2.max_questions} onchange={normalizeGameSettings} />
+    </label>
+    <label class="field"><span class="fname">Фильтрация имён игроков <HelpTooltip id="melody-name-filtering" text="Как в викторине: отсекает нежелательные имена участников." /></span>
+      <select class="input" bind:value={$melodyPackV2.filtering}>
+        {#each Object.values(NameFiltering) as value (value)}
+          <option {value}>{({ None: "Без фильтрации", Low: "Низкая", Medium: "Средняя", High: "Высокая" } as Record<string, string>)[value]}: {nameFilterText[value]}</option>
+        {/each}
+      </select>
+    </label>
+    <div class="modal-actions"><button class="btn btn--primary" type="button" onclick={() => { normalizeGameSettings(); gameSettingsVisible = false; }}>Готово</button></div>
+  </div>
+</FloatingModal>
+
 <GuideDialog guide={melodyGuide} bind:open={guideVisible} />
 <ImageStorage />
-<SaveQuizModal bind:visible={saveModal} initialName={$melodyPack.name || "Новый пак мелодий"} existingAuthorNick={$melodyPack.author_nick} progress={saveProgress} status={saveStatus} onSave={saveExport} />
+<SaveQuizModal bind:visible={saveModal} initialName={$melodyPackV2.name || "Новый пак мелодий"} existingAuthorNick={$melodyPackV2.author_nick} progress={saveProgress} status={saveStatus} onSave={saveExport} />
 
 <style>
   .melody-editor { height: 100%; overflow-y: auto; padding: 1rem 1rem 5rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 1rem; }
   .top { display: flex; gap: 0.6rem; flex-wrap: wrap; }
-  .layout { display: grid; grid-template-columns: minmax(20rem, 28rem) 1fr; gap: 1rem; align-items: start; }
-  .side, .editor { display: grid; gap: 1rem; }
-  .card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 0.8rem; padding: 1rem; display: grid; gap: 0.8rem; }
+  .layout { display: grid; grid-template-columns: minmax(21rem, 30rem) 1fr; gap: 1rem; align-items: start; }
+  .side, .editor { display: grid; gap: 0.8rem; align-content: start; }
+  .card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 0.8rem; padding: 1rem; display: grid; gap: 0.7rem; }
   .card h2, .card h3 { margin: 0; }
-  .field { display: grid; gap: 0.3rem; }
-  .field > span { font-weight: 600; font-size: 0.92rem; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
-  .check { display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer; }
-  .check--sub { margin-left: 1.6rem; }
-  .hint { margin: 0; opacity: 0.7; font-size: 0.9rem; line-height: 1.4; }
-  .songs__buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-  .song-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; max-height: 46vh; overflow: auto; }
-  .song-list li { display: flex; gap: 0.3rem; align-items: stretch; }
-  .song-pick { flex: 1; display: flex; align-items: center; gap: 0.6rem; text-align: left; padding: 0.5rem 0.7rem; border: 1px solid var(--surface-light); border-radius: 0.5rem; background: var(--app-background); color: inherit; cursor: pointer; min-width: 0; }
-  li.active .song-pick { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
-  li.incomplete .song-pick { border-style: dashed; }
-  .song-num { opacity: 0.6; min-width: 1.5rem; }
-  .song-name { display: grid; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .song-name small { opacity: 0.65; }
-  .song-warn { margin-left: auto; }
-  .mini { width: 2rem; border: 1px solid var(--surface-light); border-radius: 0.4rem; background: var(--app-background); color: inherit; cursor: pointer; }
+  .stat-row { display: flex; justify-content: space-between; gap: 0.6rem; }
+  .over { color: #e5484d; }
+  .size-box { display: grid; gap: 0.4rem; }
+  .size-bar { height: 0.45rem; border-radius: 999px; background: var(--surface-light); overflow: hidden; }
+  .size-fill { height: 100%; background: #2f9e5b; transition: width 0.2s; }
+  .size-box--warn .size-fill { background: #e0a100; }
+  .size-box--danger .size-fill { background: #e5484d; }
+  .size-note { margin: 0; font-size: 0.85rem; line-height: 1.4; }
+  .size-box--warn .size-note { color: #e0a100; }
+  .size-box--danger .size-note { color: #e5484d; }
+  .round { border: 1px solid var(--surface-light); border-radius: 0.8rem; background: var(--surface); padding: 0.6rem; display: grid; gap: 0.5rem; }
+  .round-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .round-title { display: flex; align-items: center; gap: 0.5rem; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+  .round-icon { font-size: 1.3rem; }
+  .round-name { display: grid; min-width: 0; }
+  .round-name small { opacity: 0.65; }
+  .tools { display: flex; gap: 0.25rem; flex-wrap: wrap; align-items: center; }
+  .mini { min-width: 2rem; height: 2rem; border: 1px solid var(--surface-light); border-radius: 0.4rem; background: var(--app-background); color: inherit; cursor: pointer; }
   .mini:disabled { opacity: 0.35; cursor: default; }
-  .audio-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
-  .audio-name { opacity: 0.75; overflow-wrap: anywhere; }
-  .cover-row { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; }
-  .cover-preview { width: 10rem; aspect-ratio: 1 / 1; border: 1px dashed var(--surface-light); border-radius: 0.6rem; overflow: hidden; display: grid; place-items: center; opacity: 0.95; }
-  .cover-actions { display: grid; gap: 0.5rem; max-width: 22rem; }
-  .danger-row { display: flex; justify-content: flex-end; }
-  .empty { text-align: center; padding: 3rem 1rem; }
+  .mini--danger:hover { border-color: #e5484d; }
+  .group-head { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.3rem; }
+  .group-name { flex: 1; min-width: 0; font-weight: 700; }
+  .item-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+  .item-list li { display: flex; gap: 0.25rem; align-items: stretch; }
+  .item-pick { flex: 1; display: flex; align-items: center; gap: 0.6rem; text-align: left; padding: 0.45rem 0.65rem; border: 1px solid var(--surface-light); border-radius: 0.5rem; background: var(--app-background); color: inherit; cursor: pointer; min-width: 0; }
+  li.active .item-pick { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+  .item-num { opacity: 0.6; min-width: 1.4rem; }
+  .item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-name small { opacity: 0.65; }
+  .add-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .hint { margin: 0; opacity: 0.75; font-size: 0.9rem; line-height: 1.4; }
+  .field { display: grid; gap: 0.3rem; }
+  .fname { font-weight: 600; font-size: 0.92rem; }
+  .req { color: #e5484d; }
+  .help { opacity: 0.65; line-height: 1.35; }
+  .check { display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer; }
+  .num { max-width: 12rem; }
+  .media-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .media-name { opacity: 0.75; overflow-wrap: anywhere; }
+  .editor-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.8rem; flex-wrap: wrap; }
+  .editor-head small { opacity: 0.7; }
+  .empty { text-align: center; padding: 2rem 1rem; }
+  .volume-row { display: grid; gap: 0.25rem; margin-top: 0.4rem; }
+  .modal { width: min(46rem, 88vw); display: grid; gap: 0.8rem; max-height: 82vh; overflow-y: auto; padding-right: 0.3rem; }
+  .modal h2 { margin: 0; }
+  .modal-actions { display: flex; justify-content: flex-end; }
+  .mech-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.7rem; }
+  .mech-card { display: grid; gap: 0.35rem; align-content: start; text-align: left; padding: 0.9rem; border: 1px solid var(--surface-light); border-radius: 0.8rem; background: var(--surface); color: inherit; cursor: pointer; }
+  .mech-card:hover { border-color: var(--primary); }
+  .mech-card small { opacity: 0.7; line-height: 1.35; }
+  .mech-icon { font-size: 1.6rem; }
   @media (max-width: 60rem) { .layout { grid-template-columns: 1fr; } }
 </style>

@@ -102,7 +102,7 @@ const packSchema = z.object({
   songs: z.array(songSchema).max(MELODY_MAX_SONGS).default([])
 });
 
-const fileSchema = packSchema.extend({
+export const fileSchema = packSchema.extend({
   game_type: z.string(),
   format_version: z.number().int().positive().default(1),
   created_with_version: z.string().default(APP_VERSION),
