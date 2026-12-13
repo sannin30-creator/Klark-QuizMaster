@@ -12,6 +12,9 @@
   import { MelodyRoomHost, makeRoomCode, type PhoneToHost, type PhoneView } from "$lib/utils/melodyRoom";
   import { songMatches } from "$lib/utils/melodyGuess";
   import { MelodyEngine, type MelodyState } from "$lib/utils/melodyEngine";
+  import { parseMidi, type MidiNote } from "$lib/utils/melodyMidi";
+  import { reverseAudioBlob } from "$lib/utils/melodyReverse";
+  import { playPiano, type PianoPlayback } from "$lib/utils/melodyPiano";
   import { MelodyRoundsEngine, ROUNDS_ENGINE_MECHANICS, countPlayableQuestions, needsRoundsEngine, playableRounds } from "$lib/utils/melodyRounds";
   import type { MelodyPack } from "$lib/utils/melodyFormat";
   import { readMelodyArchive, toLegacyPack, type MelodyPackV2 } from "$lib/utils/melodyPackV2";
@@ -61,6 +64,15 @@
   let bgUrl: string | null = null;
   let bgKey = "";
   let bgVolume = 1;
+  let marathonSongId = "";
+  // notes with bets: the parsed MIDI files, the piano that is playing now, the key of the attempt that was played last
+  const midiCache = new Map<string, MidiNote[]>();
+  let pianoContext: AudioContext | null = null;
+  let piano: PianoPlayback | null = null;
+  let notesKey = "";
+  const reversedCache = new Map<string, Blob>();
+  let reverseToken = 0;
+  let betsInput = $state<Record<string, number | null | undefined>>({});
   let view = $state<MelodyState | null>(null);
   let channel: BroadcastChannel | null = null;
   let projectorTheme: VisualTheme | null = null;
@@ -108,6 +120,7 @@
   });
 
   onDestroy(() => {
+    stopPiano();
     stopBackground();
     releaseRoundImages();
     if (timerId) clearInterval(timerId);
@@ -128,6 +141,8 @@
       const loaded = await readMelodyArchive(file);
       const adapted = toLegacyPack(loaded);
       packV2 = loaded;
+      midiCache.clear();
+      reversedCache.clear();
       pack = adapted.pack;
       useRounds = needsRoundsEngine(loaded);
       if (useRounds) {
@@ -195,10 +210,12 @@
     if (!engine) return;
     const next = engine.snapshot();
     prepareRoundImages(next);
+    syncNotes(next);
+    if (next.phase === "ready") betsInput = {};
     syncBackground(next);
     syncAudio(next);
     if (next.phase === "reveal" && lastPhase !== "reveal") { revealStartedAt = performance.now(); prepareCover(next); }
-    if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = ANSWER_SECONDS; answerText = ""; }
+    if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = answerLimit(next); answerText = ""; }
     lastPhase = next.phase;
     view = next;
     broadcast();
@@ -226,9 +243,12 @@
       if (next.phase !== before || Math.floor(next.elapsed * 4) !== Math.floor(view.elapsed * 4)) refresh();
     } else if (view.phase === "answering" && phones) {
       // A player has a limited time to type; when it is over the answer is wrong.
-      const left = Math.max(0, Math.ceil(ANSWER_SECONDS - (now - answeringSince) / 1000));
-      if (left !== answerLeft) { answerLeft = left; broadcastPhones(); }
-      if (left <= 0) judge(false);
+      const limit = answerLimit(view);
+      if (limit > 0) {
+        const left = Math.max(0, Math.ceil(limit - (now - answeringSince) / 1000));
+        if (left !== answerLeft) { answerLeft = left; broadcastPhones(); }
+        if (left <= 0) judge(false);
+      }
     } else if (view.phase === "reveal") {
       const left = Math.max(0, (view.extra?.revealSeconds ?? pack?.reveal_time ?? 10) - (now - revealStartedAt) / 1000);
       revealLeft = Math.ceil(left);
@@ -256,6 +276,9 @@
     view = null;
     lastPhase = null;
     stopAudio();
+    stopPiano();
+    notesKey = "";
+    marathonSongId = "";
     stopBackground();
     releaseRoundImages();
     releaseCover();
@@ -271,6 +294,8 @@
 
   function prepareAudio(state: MelodyState) {
     stopAudio();
+    if (!state.song?.audio) return; // a question made of notes has no recording
+    if (state.extra?.mechanic === "reverse") { void prepareReversedAudio(state); return; }
     const media = $mediaStore.find((item) => item.uuid === state.song?.audio);
     if (!media) { errorDialog("Нет аудиофайла", `Для мелодии «${state.song?.title ?? ""}» не найден аудиофайл.`); return; }
     audioUrl = URL.createObjectURL(media.blob);
@@ -281,6 +306,15 @@
 
   function syncAudio(state: MelodyState) {
     if (state.phase === "intro" || state.phase === "rules" || state.phase === "board") { stopAudio(); return; }
+    // marathon: a new melody of the set starts by itself after every answer
+    if (state.extra?.mechanic === "marathon") {
+      if (state.phase === "turn" || state.phase === "turn_end") { stopAudio(); marathonSongId = ""; return; }
+      if (state.phase === "playing" && state.song && state.song.id !== marathonSongId) {
+        marathonSongId = state.song.id;
+        prepareAudio(state);
+        if (audio) audio.currentTime = Math.max(0, state.song.start_seconds ?? 0);
+      }
+    }
     if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
     // the answer has its own music (another fragment of the song, the whole song): it replaces the melody of the question
     if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio); return; }
@@ -293,6 +327,31 @@
       audio.pause();
     }
     if (state.phase === "ready" && lastPhase === "reveal") { /* the old audio was replaced above */ }
+  }
+
+  /** "Песня наоборот": the sound is turned around in memory and plays like a normal file, so pause and resume work as usual. */
+  async function prepareReversedAudio(state: MelodyState) {
+    const uuid = state.song?.audio;
+    if (!uuid) return;
+    const token = ++reverseToken;
+    let blob = reversedCache.get(uuid);
+    if (!blob) {
+      const media = $mediaStore.find((item) => item.uuid === uuid);
+      if (!media) { errorDialog("Нет аудиофайла", "В паке не найден файл этого вопроса."); return; }
+      try {
+        blob = await reverseAudioBlob(media.blob);
+        reversedCache.set(uuid, blob);
+      } catch {
+        errorDialog("Не удалось развернуть звук", "Браузер не смог прочитать этот аудиофайл. Проверьте, что это MP3, WAV, OGG или M4A.");
+        return;
+      }
+    }
+    if (token !== reverseToken) return; // the operator has gone on to another question
+    stopAudio();
+    audioUrl = URL.createObjectURL(blob);
+    audio = new Audio(audioUrl);
+    audio.volume = gameVolume;
+    audio.loop = true;
   }
 
   function playRevealAudio(uuid: string) {
@@ -364,6 +423,62 @@
     if (engine instanceof MelodyRoundsEngine) { engine.endRound(); refresh(); }
   }
 
+  // ---- notes with bets: the program plays the first notes of the MIDI file with a piano sound ---------------------------------
+
+  function stopPiano() {
+    if (piano) { piano.stop(); piano = null; }
+  }
+
+  async function playAttempt(uuid: string, count: number) {
+    stopPiano();
+    let notes = midiCache.get(uuid);
+    if (!notes) {
+      const media = $mediaStore.find((item) => item.uuid === uuid);
+      if (!media) { errorDialog("Нет MIDI-файла", "В паке не найден MIDI-файл этого вопроса."); return; }
+      try {
+        notes = parseMidi(new Uint8Array(await media.blob.arrayBuffer()));
+        midiCache.set(uuid, notes);
+      } catch (error) {
+        errorDialog("MIDI-файл не читается", error instanceof Error ? error.message : "Файл повреждён.");
+        return;
+      }
+    }
+    if (!pianoContext) pianoContext = new AudioContext();
+    try { await pianoContext.resume(); } catch { /* the sound starts after the next click */ }
+    piano = playPiano(pianoContext, notes, count, gameVolume);
+  }
+
+  /** Plays the notes of the attempt when it begins (or when the operator asks to repeat them), stops the piano on any other screen. */
+  function syncNotes(state: MelodyState) {
+    const notes = state.extra?.notes;
+    if (state.phase !== "notes" || !notes || !state.extra?.midi) { stopPiano(); notesKey = ""; return; }
+    const key = `${state.song?.id ?? ""}:${notes.playToken}`;
+    if (key === notesKey) return;
+    notesKey = key;
+    void playAttempt(state.extra.midi, notes.attemptBet);
+  }
+
+  function submitBets() {
+    if (!(engine instanceof MelodyRoundsEngine) || !view?.extra?.notes) return;
+    const { minNotes, maxNotes } = view.extra.notes;
+    const bets: Record<string, number> = {};
+    for (const [teamId, value] of Object.entries(betsInput)) {
+      const bet = Number(value);
+      if (value !== null && value !== undefined && Number.isInteger(bet)) bets[teamId] = bet;
+    }
+    if (!engine.placeBets(bets)) { errorDialog("Ставки не приняты", `Введите ставку хотя бы одной команде: целое число от ${minNotes} до ${maxNotes} нот.`); return; }
+    betsInput = {};
+    refresh();
+  }
+
+  function replayNotes() {
+    if (engine instanceof MelodyRoundsEngine) { engine.replay(); refresh(); }
+  }
+
+  function answerNow() {
+    if (engine instanceof MelodyRoundsEngine) { engine.answerNow(); refresh(); }
+  }
+
   function proceed() {
     if (engine instanceof MelodyRoundsEngine) { engine.proceed(); refresh(); }
   }
@@ -397,12 +512,36 @@
 
   function playerById(id: number) { return lobbyPlayers.find((item) => item.id === id); }
 
-  function onPhoneMessage(id: number, data: PhoneToHost) {
+  /** Seconds a player has to answer. In a game with rounds the setting of the round is used; 0 = no limit (the marathon). */
+  function answerLimit(state: MelodyState): number {
+    if (!useRounds) return ANSWER_SECONDS;
+    if (state.extra?.mechanic === "marathon") return 0;
+    return state.extra?.answerSeconds && state.extra.answerSeconds > 0 ? state.extra.answerSeconds : ANSWER_SECONDS;
+  }
+
+  /** The name of a phone player is checked by the server with the same rules as in the quiz. null = the name is fine. */
+  async function nameProblem(name: string): Promise<string | null> {
+    try {
+      const filtering = packV2?.filtering ?? "Medium";
+      const response = await fetch(`/api/melody/check-name?name=${encodeURIComponent(name)}&filtering=${encodeURIComponent(filtering)}`);
+      const data = await response.json();
+      return data && data.ok === false ? String(data.reason ?? "Это имя не подходит, выберите другое") : null;
+    } catch {
+      return null; // the server is on this computer: if it cannot answer, the game must not stop
+    }
+  }
+
+  async function onPhoneMessage(id: number, data: PhoneToHost) {
     const entry = playerById(id);
     if (!entry) return;
     if (data.t === "join") {
       const name = String(data.name ?? "").trim().slice(0, 24);
       if (!name) { roomHost?.send(id, { t: "rejected", reason: "Введите имя" }); return; }
+      const problem = await nameProblem(name);
+      if (problem) { roomHost?.send(id, { t: "rejected", reason: problem }); return; }
+      // the limit of the players is the one of the pack (as in the quiz); the old packs keep the old limit
+      const limit = useRounds && packV2 ? packV2.max_players : MAX_PHONES;
+      if (!entry.name && lobbyPlayers.filter((item) => item.name).length >= limit) { roomHost?.send(id, { t: "rejected", reason: `Игра заполнена: не больше ${limit} игроков` }); return; }
       if (lobbyPlayers.some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) { roomHost?.send(id, { t: "rejected", reason: "Это имя уже занято, выберите другое" }); return; }
       entry.name = name;
       roomHost?.send(id, { t: "joined" });
@@ -412,7 +551,7 @@
     if (!engine || !entry.name) return;
     if (data.t === "buzz") {
       if (engine.buzz(String(id))) refresh();
-    } else if (data.t === "answer" && view?.phase === "answering" && view.buzzedTeamId === String(id) && view.song) {
+    } else if (data.t === "answer" && !useRounds && view?.phase === "answering" && view.buzzedTeamId === String(id) && view.song) {
       answerText = String(data.text ?? "").slice(0, 100);
       judge(songMatches(answerText, view.song));
     }
@@ -441,6 +580,7 @@
       buzzedId: idOf(state.buzzedTeamId),
       buzzedName: nameOf(state.buzzedTeamId),
       answerLeft: state.phase === "answering" ? answerLeft : null,
+      verbal: useRounds,
       players: state.teams.map((team) => ({ id: Number(team.id), name: team.name, score: team.score, out: team.out })),
       reveal: state.phase === "reveal" && state.song ? { title: state.song.title, artist: state.song.artist, year: state.song.year } : null,
       result: state.result ? { kind: state.result.kind, winnerId: idOf(state.result.teamId), winnerName: nameOf(state.result.teamId), points: state.result.points } : null
@@ -557,7 +697,7 @@
       <div class="status">
         <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
-          {#if view.phase === "intro"}Подводка тура{:else if view.phase === "board"}Выбор ноты{:else if view.phase === "rules"}Правила тура{:else if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
+          {#if view.phase === "intro"}Подводка тура{:else if view.phase === "bets"}Ставки{:else if view.phase === "notes"}Звучат ноты{:else if view.phase === "turn"}Ход игрока{:else if view.phase === "turn_end"}Ход завершён{:else if view.phase === "board"}Выбор ноты{:else if view.phase === "rules"}Правила тура{:else if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
         </span>
       </div>
 
@@ -565,7 +705,9 @@
         <div class="secret" title="Это видите только вы">🤫 Ответ: <b>{view.song.title}</b>{#if view.song.artist.trim()} · {view.song.artist}{/if}{#if view.song.extra_answers.length} <small>(также: {view.song.extra_answers.join("; ")})</small>{/if}</div>
       {/if}
 
-      {#if view.phase === "playing" || view.phase === "answering"}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
+      {#if view.extra?.notice}<p class="hint">⚠ {view.extra.notice}</p>{/if}
+
+      {#if (view.phase === "playing" || view.phase === "answering") && view.guessTime > 0}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
 
       {#if (view.phase === "intro" || view.phase === "rules") && view.extra}
         <div class="reveal">
@@ -580,6 +722,51 @@
             <p class="hint">Вопросов в туре: {view.extra.questionCount}. {view.extra.points > 0 ? `За правильный ответ: ${view.extra.points}.` : ""}</p>
             <button class="btn btn--primary big" onclick={proceed}>▶ Начать тур</button>
           {/if}
+        </div>
+      {:else if view.extra?.mechanic === "notes_bet" && view.phase === "ready"}
+        <div class="reveal">
+          <h2>О чём песня</h2>
+          <p>{view.extra.promptBefore}</p>
+          <p class="hint">Прочитайте текст игрокам (он показан и на проекторе), затем примите ставки.</p>
+          <button class="btn btn--primary big" onclick={play}>Принять ставки →</button>
+        </div>
+      {:else if view.extra?.notes && view.phase === "bets"}
+        <div class="reveal">
+          <h2>Ставки: за сколько нот узнаете песню?</h2>
+          <p class="hint">От {view.extra.notes.minNotes} до {view.extra.notes.maxNotes} нот. Пустое поле: команда не участвует. Отвечать будут по очереди, начиная с наименьшей ставки.</p>
+          <div class="board-op-row">
+            {#each view.teams as team (team.id)}
+              <label>{team.name}: <input class="input num" type="number" min={view.extra.notes.minNotes} max={view.extra.notes.maxNotes} bind:value={betsInput[team.id]} /></label>
+            {/each}
+          </div>
+          <button class="btn btn--primary big" onclick={submitBets}>▶ Играть ноты</button>
+        </div>
+      {:else if view.extra?.notes && view.phase === "notes"}
+        <div class="judge">
+          <p>Попытка {view.extra.notes.attemptNumber} из {view.extra.notes.bets.length}: <b>{view.extra.notes.attemptTeamName}</b> · ставка {view.extra.notes.attemptBet} нот</p>
+          <p class="hint">Играет пианино. Когда ноты закончились, нажмите «Игрок отвечает».</p>
+          <div class="row">
+            <button class="btn" onclick={replayNotes}>↻ Сыграть ещё раз</button>
+            <button class="btn btn--primary big" onclick={answerNow}>Игрок отвечает →</button>
+          </div>
+        </div>
+      {:else if view.extra?.mechanic === "marathon" && view.phase === "turn" && view.extra.turn}
+        <div class="reveal">
+          <h2>Играет: {view.extra.turn.teamName}</h2>
+          <p>Время на ход: {view.extra.turn.timeSeconds} сек. Мелодий в наборе: {view.extra.turn.deckSize}.</p>
+          <p class="hint">Игрок слушает мелодии по очереди. Когда он узнал песню, нажмите «Стоп», таймер остановится, и он ответит.</p>
+          <button class="btn btn--primary big" onclick={proceed}>▶ Начать ход</button>
+        </div>
+      {:else if view.extra?.mechanic === "marathon" && view.phase === "playing" && view.extra.turn}
+        <div class="judge">
+          <p>Играет: <b>{view.extra.turn.teamName}</b> · угадано: {view.extra.turn.correct} · мелодия {view.extra.turn.songNumber} из {view.extra.turn.deckSize}</p>
+          <button class="btn btn--primary big" onclick={() => view?.extra?.turn && buzz(view.extra.turn.teamId)}>⏹ Стоп: игрок узнал песню</button>
+        </div>
+      {:else if view.extra?.mechanic === "marathon" && view.phase === "turn_end" && view.extra.turn}
+        <div class="reveal">
+          <h2>Ход завершён</h2>
+          <p>{view.extra.turn.teamName}: угадано {view.extra.turn.correct}, +{view.extra.turn.points} баллов.</p>
+          <button class="btn btn--primary big" onclick={next}>Дальше →</button>
         </div>
       {:else if view.phase === "board" && view.extra?.board}
         {@const board = view.extra.board}
@@ -622,7 +809,7 @@
         </div>
       {/if}
 
-      {#if view.phase === "playing" || view.phase === "answering" || view.phase === "ready"}
+      {#if view.phase === "playing" || view.phase === "answering" || view.phase === "ready" || view.phase === "bets" || view.phase === "notes"}
         <div class="row">
           {#if view.phase === "playing"}<button class="btn" onclick={togglePause}>{view.paused ? "▶ Продолжить" : "⏸ Пауза"}</button>{/if}
           <button class="btn" onclick={skip}>⏭ Пропустить мелодию</button>

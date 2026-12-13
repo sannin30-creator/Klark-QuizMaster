@@ -80,6 +80,25 @@
       <h1>Правила тура</h1>
       <p class="sub intro-text">{state.rounds.rulesText}</p>
       <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
+    {:else if state.phase === "bets" && state.rounds?.notes}
+      <p class="kicker">{state.rounds.roundName.toUpperCase()} · СТАВКИ</p>
+      <h1>За сколько нот вы узнаете песню?</h1>
+      <p class="sub intro-text">{state.rounds.promptBefore}</p>
+      <p class="sub">Ставка: от <b>{state.rounds.notes.minNotes}</b> до <b>{state.rounds.notes.maxNotes}</b> нот</p>
+    {:else if state.phase === "notes" && state.rounds?.notes}
+      <p class="kicker">{state.rounds.roundName.toUpperCase()} · ПОПЫТКА {state.rounds.notes.attemptNumber} ИЗ {state.rounds.notes.bets.length}</p>
+      <h1>Играет {state.rounds.notes.attemptBet} {state.rounds.notes.attemptBet === 1 ? "нота" : state.rounds.notes.attemptBet < 5 ? "ноты" : "нот"}</h1>
+      <p class="sub intro-text">{state.rounds.promptBefore}</p>
+      <p class="sub">Отвечает: <b>{state.rounds.notes.attemptTeamName}</b></p>
+      <ul class="bets">{#each state.rounds.notes.bets as entry, index}<li class:bets--now={index + 1 === state.rounds.notes.attemptNumber}>{entry.teamName}: {entry.bet}</li>{/each}</ul>
+    {:else if state.phase === "turn" && state.rounds?.turn}
+      <p class="kicker">{state.rounds.roundName.toUpperCase()} · МАРАФОН</p>
+      <h1>Играет: {state.rounds.turn.teamName}</h1>
+      <p class="sub">Время на ход: <b>{state.rounds.turn.timeSeconds} сек.</b> Останавливайте игру, когда узнаете песню.</p>
+    {:else if state.phase === "turn_end" && state.rounds?.turn}
+      <p class="kicker">{state.rounds.roundName.toUpperCase()} · ХОД ЗАВЕРШЁН</p>
+      <h1>{state.rounds.turn.teamName}: угадано {state.rounds.turn.correct}</h1>
+      <p class="sub">+{state.rounds.turn.points} баллов</p>
     {:else if state.phase === "board" && state.rounds?.board}
       <p class="kicker">{state.rounds.roundName.toUpperCase()}{state.rounds.board.chooserName ? ` · ВЫБИРАЕТ: ${state.rounds.board.chooserName.toUpperCase()}` : ""}</p>
       <div class="board">
@@ -94,6 +113,7 @@
       <p class="kicker">🎵 {state.rounds ? state.rounds.roundName : state.packName}</p>
       <h1>{state.phase === "lobby" ? "Игра скоро начнётся" : state.rounds ? (state.rounds.categoryName || `Вопрос ${state.rounds.questionIndex + 1} из ${state.rounds.questionCount}`) : `Мелодия ${state.round + 1} из ${state.total}`}</h1>
       {#if state.phase === "ready" && state.rounds?.categoryName}<p class="sub">Цена вопроса: <b>{state.rounds.price}</b></p>{/if}
+      {#if state.phase === "ready" && state.rounds?.mechanic === "notes_bet" && state.rounds.promptBefore}<p class="sub intro-text">{state.rounds.promptBefore}</p>{/if}
       <p class="sub">{state.phase === "lobby" ? "Приготовьтесь" : "Приготовьтесь слушать"}</p>
     {:else if state.phase === "playing" || state.phase === "answering"}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
@@ -101,6 +121,8 @@
       <div class="timer" aria-label="Осталось секунд">{remaining}</div>
       <div class="bar"><div class="bar__fill" style={`width:${(1 - progress) * 100}%`}></div></div>
       {#if state.rounds?.categoryName}<p class="sub">{state.rounds.categoryName} · <b>{state.rounds.price}</b></p>{/if}
+      {#if state.rounds?.mechanic === "reverse"}<p class="sub">⏪ Песня звучит задом наперёд. Что это за песня?</p>{/if}
+      {#if state.rounds?.turn}<p class="sub">Играет: <b>{state.rounds.turn.teamName}</b> · угадано: <b>{state.rounds.turn.correct}</b></p>{/if}
       {#if state.rounds?.hasGap}
         <p class="song-text">{state.rounds.promptBefore}<span class="gap">{state.rounds.gapMask}</span>{state.rounds.promptAfter}</p>
       {:else if state.rounds?.promptBefore}
@@ -123,6 +145,7 @@
             <p class="song-text">{state.rounds.promptBefore}<span class="gap gap--word" class:gap--blink={state.rounds.blink}>{state.reveal.title}</span>{state.rounds.promptAfter}</p>
             {#if state.rounds.fullText}<p class="sub">{state.rounds.fullText}</p>{/if}
           {:else}
+            {#if state.rounds?.mechanic === "reverse"}<p class="sub">▶ А теперь как надо</p>{/if}
             <h1>{state.reveal.title}</h1>
             {#if state.reveal.artist}<p class="sub"><b>{state.reveal.artist}</b>{state.reveal.year ? ` · ${state.reveal.year}` : ""}</p>{/if}
             {#if state.rounds?.lyrics}<p class="sub lyrics">{state.rounds.lyrics}</p>{/if}
@@ -175,6 +198,9 @@
   .board-cells { display: flex; gap: 0.7rem; flex-wrap: wrap; }
   .note { display: grid; place-items: center; width: clamp(3.2rem, 7vw, 6rem); aspect-ratio: 1.3; border-radius: 0.8rem; background: var(--quiz-theme-accent, #e0457b); color: #fff; font-size: clamp(1.6rem, 3.6vw, 3.2rem); box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.3); }
   .note--used { background: transparent; box-shadow: none; border: 2px dashed color-mix(in srgb, currentColor 25%, transparent); }
+  .bets { list-style: none; display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; margin: 0; padding: 0; font-size: clamp(1rem, 2vw, 1.8rem); }
+  .bets li { padding: 0.3rem 0.9rem; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); }
+  .bets--now { background: var(--quiz-theme-accent, #e0457b) !important; color: #fff; font-weight: 800; }
   .intro-image { max-width: min(60vw, 60rem); max-height: 40vh; object-fit: contain; border-radius: 1rem; }
   .intro-text { max-width: 60rem; white-space: pre-line; line-height: 1.35; }
   .lyrics { white-space: pre-line; font-style: italic; }

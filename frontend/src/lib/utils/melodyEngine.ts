@@ -8,7 +8,7 @@ import { awardPoints, letterHintSchedule, maskTitle, outsideInOrder, type Scorin
 import type { MelodyPack, MelodySong } from "$lib/utils/melodyFormat";
 import type { MelodyRoundsView } from "$lib/utils/melodyRounds";
 
-export type MelodyPhase = "lobby" | "intro" | "rules" | "board" | "ready" | "playing" | "answering" | "reveal" | "finished";
+export type MelodyPhase = "lobby" | "intro" | "rules" | "board" | "turn" | "turn_end" | "bets" | "notes" | "ready" | "playing" | "answering" | "reveal" | "finished";
 
 export interface MelodyTeam {
   id: string;

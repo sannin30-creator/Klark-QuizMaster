@@ -39,6 +39,8 @@ export interface PhoneView {
   /** seconds left to type the answer (only for the player who is answering and for the others to watch) */
   answerLeft: number | null;
   players: { id: number; name: string; score: number; out: boolean }[];
+  /** The game with rounds: the answer is spoken to the operator, the phone is only a button. */
+  verbal?: boolean;
   reveal: { title: string; artist: string; year: string } | null;
   result: { kind: "correct" | "timeout" | "skipped"; winnerId: number | null; winnerName: string | null; points: number } | null;
 }

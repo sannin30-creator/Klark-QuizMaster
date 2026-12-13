@@ -39,6 +39,11 @@ export interface MelodyProjectorRounds {
   promptAfter: string;
   hasGap: boolean;
   gapMask: string;
+  mechanic: string;
+  /** The bets of a "notes" question: who bet how many notes, and whose attempt is on */
+  notes: { minNotes: number; maxNotes: number; bets: { teamName: string; bet: number }[]; attemptNumber: number; attemptTeamName: string; attemptBet: number } | null;
+  /** The turn of a player in a marathon round */
+  turn: { teamName: string; timeSeconds: number; correct: number; points: number; songNumber: number; deckSize: number } | null;
   /** The chosen note: its category and price (empty while the board is shown) */
   categoryName: string;
   price: number;
@@ -82,6 +87,13 @@ export function buildProjectorState(state: MelodyState, packName: string, coverU
           roundIndex: state.extra.roundIndex, roundCount: state.extra.roundCount, roundName: state.extra.roundName, mechanicTitle: state.extra.mechanicTitle,
           introText: state.extra.introText, introImageUrl: urls?.introImage ?? null, rulesText: state.extra.rulesText,
           questionIndex: state.extra.questionIndex, questionCount: state.extra.questionCount,
+          mechanic: state.extra.mechanic,
+          notes: state.extra.notes
+            ? { minNotes: state.extra.notes.minNotes, maxNotes: state.extra.notes.maxNotes, bets: state.extra.notes.bets.map((entry) => ({ teamName: entry.teamName, bet: entry.bet })), attemptNumber: state.extra.notes.attemptNumber, attemptTeamName: state.extra.notes.attemptTeamName, attemptBet: state.extra.notes.attemptBet }
+            : null,
+          turn: state.extra.turn
+            ? { teamName: state.extra.turn.teamName, timeSeconds: state.extra.turn.timeSeconds, correct: state.extra.turn.correct, points: state.extra.turn.points, songNumber: state.extra.turn.songNumber, deckSize: state.extra.turn.deckSize }
+            : null,
           categoryName: state.extra.categoryName, price: state.extra.price,
           board: state.extra.board
             ? { chooserName: nameOf(state.extra.board.chooserTeamId), categories: state.extra.board.categories.map((category) => ({ name: category.name, cells: category.cells.map((cell) => cell.used) })) }

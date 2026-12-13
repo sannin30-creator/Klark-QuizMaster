@@ -279,7 +279,7 @@ const itemSchema = z.object({ id: z.string(), fields: z.record(z.string(), field
 const groupSchema = z.object({ id: z.string(), name: z.string().default(""), items: z.array(itemSchema).default([]) });
 const roundSchema = z.object({
   id: z.string(),
-  mechanic: z.enum(["categories", "missing_word", "marathon", "artist", "notes_bet", "classic"]),
+  mechanic: z.enum(["categories", "missing_word", "marathon", "artist", "notes_bet", "reverse", "classic"]),
   name: z.string().default(""),
   intro_text: z.string().default(""),
   intro_image: z.string().nullable().default(null),

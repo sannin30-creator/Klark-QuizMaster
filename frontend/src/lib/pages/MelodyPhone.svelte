@@ -94,8 +94,8 @@
     <header class="top"><b>{me?.name ?? name}</b><span>{me?.score ?? 0} очк.</span>{#if view.phase !== "finished" && view.phase !== "lobby"}<span>{view.round + 1}/{view.total}</span>{/if}</header>
     {#if !connected}<p class="warn">{message}</p>{/if}
 
-    {#if view.phase === "lobby" || view.phase === "ready" || view.phase === "intro" || view.phase === "rules" || view.phase === "board"}
-      <section class="card"><h1>{view.phase === "lobby" ? "Игра скоро начнётся" : view.phase === "board" ? "Выбирают ноту" : view.phase === "intro" || view.phase === "rules" ? "Начинается новый тур" : `Мелодия ${view.round + 1} из ${view.total}`}</h1><p>Приготовьтесь слушать.</p></section>
+    {#if view.phase === "lobby" || view.phase === "ready" || view.phase === "intro" || view.phase === "rules" || view.phase === "board" || view.phase === "turn" || view.phase === "turn_end" || view.phase === "bets" || view.phase === "notes"}
+      <section class="card"><h1>{view.phase === "lobby" ? "Игра скоро начнётся" : view.phase === "board" ? "Выбирают ноту" : view.phase === "bets" || view.phase === "notes" ? "Ставки и ноты на экране" : view.phase === "turn" || view.phase === "turn_end" ? "Играет другой игрок" : view.phase === "intro" || view.phase === "rules" ? "Начинается новый тур" : `Мелодия ${view.round + 1} из ${view.total}`}</h1><p>Приготовьтесь слушать.</p></section>
 
     {:else if view.phase === "playing" || view.phase === "answering"}
       <div class="timer">{view.remaining}</div>
@@ -103,7 +103,13 @@
       {#if view.artistHint}<p class="hint">Исполнитель: {view.artistHint}</p>{/if}
       {#if view.textHint}<p class="hint">Подсказка: {view.textHint}</p>{/if}
 
-      {#if iAmAnswering}
+      {#if iAmAnswering && view.verbal}
+        <section class="card answering">
+          <h2>🔔 Вы нажали первым!</h2>
+          <p>Отвечайте ведущему вслух.</p>
+          {#if (view.answerLeft ?? 0) > 0}<p>Осталось {view.answerLeft} сек.</p>{/if}
+        </section>
+      {:else if iAmAnswering}
         <section class="card answering">
           <h2>🔔 Ваш ответ!</h2>
           <p>Осталось {view.answerLeft ?? 0} сек.</p>

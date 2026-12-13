@@ -17,6 +17,7 @@
   import { saveQuizFile } from "$lib/api/http";
   import { acceptUpload, acceptUploadMany } from "$lib/utils/file";
   import { guessMediaMime } from "$lib/utils/mediaMime";
+  import { parseMidi } from "$lib/utils/melodyMidi";
   import { MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
   import { builtInThemes, readSavedThemes } from "$lib/visualTheme";
   import { MECHANICS, SECTION_TITLES, getMechanic, selectableMechanics, type FieldDef, type FieldSection, type FieldValue, type MechanicId } from "$lib/utils/melodyMechanics";
@@ -37,6 +38,8 @@
   const AUDIO_ACCEPT = "audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac";
   const MIDI_ACCEPT = ".mid,.midi,audio/midi,audio/x-midi";
   const SECTIONS: FieldSection[] = ["main", "answer", "extra"];
+  const AUDIO_ADVICE = "Желательно mp3. Рекомендуемая длительность фрагмента 10-15 секунд. Фрагмент готовит автор игры в аудиоредакторе (обрезает и подгоняет громкость сам): программа файл не редактирует, а только помогает собрать из готовых фрагментов удобную игру.";
+  const MIDI_ADVICE = "Нужен файл .mid или .midi с одной партией (мелодией). Если партий несколько, берётся та, где больше всего нот. Подготовьте его в музыкальном редакторе заранее.";
 
   let saveModal = $state(false);
   let guideVisible = $state(false);
@@ -49,6 +52,8 @@
   let activeItemId = $state<string | null>(null);
   let collapsed = $state<Record<string, boolean>>({});
   let previewKey = $state<string | null>(null);
+  /** uuid of a MIDI file -> number of its notes (known for the files added in this session) */
+  let midiNotes = $state<Record<string, number>>({});
 
   // ---- derived -----------------------------------------------------------------------------------------------------
 
@@ -106,9 +111,17 @@
       errorDialog("Это не MIDI-файл", `«${file.name}» не похож на MIDI. Нужен файл с расширением .mid или .midi.`);
       return null;
     }
+    let noteCount = 0;
+    if (kind === "midi") {
+      try { noteCount = parseMidi(new Uint8Array(await file.arrayBuffer())).length; } catch (error) {
+        errorDialog("MIDI-файл не подходит", `«${file.name}»: ${error instanceof Error ? error.message : "файл не читается."}`);
+        return null;
+      }
+    }
     const mime = kind === "midi" ? "audio/midi" : file.type && file.type.startsWith("audio/") ? file.type : guessMediaMime(file.name, "audio");
     const item: StoredMedia = { uuid: v4(), name: file.name, size: file.size, mime, kind: "audio", blob: new Blob([file], { type: mime }) };
     mediaStore.update((store) => [...store, item]);
+    if (kind === "midi") midiNotes[item.uuid] = noteCount;
     return item;
   }
 
@@ -593,7 +606,7 @@
                       <div class="media-row">
                         <button class="btn" type="button" onclick={() => pickFile(item.id, field)}>{field.kind === "image" ? (value ? "🖼 Заменить" : "🖼 Выбрать картинку") : field.kind === "midi" ? (value ? "🎹 Заменить MIDI" : "🎹 Добавить MIDI") : (value ? "🎵 Заменить файл" : "🎵 Добавить файл")}</button>
                         {#if typeof value === "string" && value}
-                          <span class="media-name">{field.kind === "image" ? imageName(value) : mediaName(value)}</span>
+                          <span class="media-name">{field.kind === "image" ? imageName(value) : mediaName(value)}{#if field.kind === "midi" && midiNotes[value]} · нот: {midiNotes[value]}{/if}</span>
                           {#if field.kind === "audio"}
                             <button class="btn" type="button" onclick={() => togglePreview(`${item.id}:${field.key}`, value, field.key === "audio" ? numberOf(item.fields, "start_seconds") : 0, field.key === "audio" ? numberOf(item.fields, "clip_seconds") : 0)}>{previewKey === `${item.id}:${field.key}` ? "⏹ Стоп" : "▶ Слушать"}</button>
                           {/if}
@@ -603,6 +616,7 @@
                     {/if}
                   {/if}
                   {#if field.help}<small class="help">{field.help}</small>{/if}
+                  {#if field.kind === "audio"}<small class="help help--advice">{AUDIO_ADVICE}</small>{:else if field.kind === "midi"}<small class="help help--advice">{MIDI_ADVICE}</small>{/if}
                 </div>
               {/each}
             </div>
@@ -692,7 +706,8 @@
         <label class="volume-row"><span>Громкость: {round.background_volume}%</span>
           <input type="range" min="0" max="100" step="5" value={round.background_volume} oninput={(event) => { const v = Number(event.currentTarget.value); setRoundProp(round.id, "background_volume", v); if (previewAudio) previewAudio.volume = v / 100; }} />
         </label>
-        <small class="help">Звучит во время подводки и правил тура.</small>
+        <small class="help">Звучит во время подводки и правил тура и повторяется по кругу.</small>
+        <small class="help help--advice">{AUDIO_ADVICE}</small>
       </div>
 
       <div class="modal-actions"><button class="btn btn--primary" type="button" onclick={() => { stopPreview(); roundSettingsVisible = false; }}>Готово</button></div>
@@ -773,6 +788,7 @@
   .fname { font-weight: 600; font-size: 0.92rem; }
   .req { color: #e5484d; }
   .help { opacity: 0.65; line-height: 1.35; }
+  .help--advice { display: block; font-style: italic; }
   .check { display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer; }
   .num { max-width: 12rem; }
   .media-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }

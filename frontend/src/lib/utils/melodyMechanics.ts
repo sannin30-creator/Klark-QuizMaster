@@ -1,7 +1,7 @@
 // v1.15: the mechanics (types of rounds) of the game "Угадай мелодию". Every mechanic describes its own settings and the fields
 // of its questions. The editor form and the checks of the pack are built from these descriptions, so a new mechanic is added here.
 
-export type MechanicId = "categories" | "missing_word" | "marathon" | "artist" | "notes_bet" | "classic";
+export type MechanicId = "categories" | "missing_word" | "marathon" | "artist" | "notes_bet" | "reverse" | "classic";
 export type FieldKind = "text" | "textarea" | "number" | "bool" | "audio" | "midi" | "image";
 export type FieldValue = string | number | boolean | null;
 /** main = the most important, answer = what is shown after the answer, extra = optional. */
@@ -183,6 +183,27 @@ export const MECHANICS: MechanicDef[] = [
       comment
     ],
     itemTitle: (fields) => songTitle(fields) || str(fields, "about_text").slice(0, 60)
+  },
+  {
+    id: "reverse",
+    title: "Песня наоборот",
+    icon: "⏪",
+    summary: "Фрагмент песни звучит задом наперёд. Кто первым узнает, что за песня зашифрована, получает баллы. Потом фрагмент звучит как нужно.",
+    rules: "Звучит запись, прокрученная наоборот. Первый нажавший называет песню. Верный ответ приносит баллы, которые заданы в настройках тура. После ответа фрагмент звучит как есть.",
+    itemLabel: "Фрагмент",
+    itemLabelPlural: "Фрагменты",
+    roundFields: [points(), answerTime, { key: "listen_seconds", label: "Сколько секунд даётся на вопрос", kind: "number", min: 5, max: 120, def: 30, section: "main", help: "Короткий фрагмент повторяется, пока не истечёт время." }],
+    itemFields: [
+      { key: "audio", label: "Фрагмент песни (программа сама прокрутит его наоборот)", kind: "audio", section: "main", required: true, help: "Загрузите обычную запись, а не уже перевёрнутую: наоборот она будет играть только во время вопроса." },
+      { key: "hint_text", label: "Подсказка на экране", kind: "text", section: "main", maxLength: 150, help: "Необязательно: например, жанр, эпоха или фильм." },
+      { key: "answer_title", label: "Название песни", kind: "text", section: "answer", required: true, maxLength: 100 },
+      { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", maxLength: 100 },
+      { key: "answer_image", label: "Изображение для показа ответа", kind: "image", section: "answer" },
+      { key: "answer_audio", label: "Другая версия для показа ответа", kind: "audio", section: "answer", help: "Необязательно. Если не задана, после ответа сыграет тот же фрагмент, но в нормальном направлении." },
+      revealTime,
+      comment
+    ],
+    itemTitle: (fields) => songTitle(fields)
   },
   {
     id: "classic",
