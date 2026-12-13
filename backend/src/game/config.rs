@@ -396,32 +396,38 @@ impl GameConfig {
     }
 
     pub fn validate_name(&self, name: &str) -> Result<ImStr, ServerError> {
-        const MIN_NAME_LENGTH: usize = 1;
-        const MAX_NAME_LENGTH: usize = 30;
-
-        let name = name.trim();
-        let name_length = text_len(name);
-        if !(MIN_NAME_LENGTH..=MAX_NAME_LENGTH).contains(&name_length) {
-            return Err(ServerError::InvalidNameLength);
-        }
-
-        // Explicitly allowed wordplay is intentionally exempt from the automatic
-        // classifier: it is not obscene text, only a spoken/visual pun.
-        if is_explicitly_allowed_wordplay(name) {
-            return Ok(Box::from(name));
-        }
-
-        // Hard categories are blocked at every enabled filtering level. The
-        // rustrict classifier then adds the configurable Low/Medium/High layer.
-        // This keeps the distinction clear: a known prohibited root is never
-        // treated as a harmless pun merely because rustrict classified it weakly.
-        if contains_hard_name_term(name)
-            || (!matches!(&self.filtering, NameFiltering::None)
-                && self.filtering.type_of().is_some_and(|filter_type| name.is(filter_type)))
-        {
-            return Err(ServerError::InappropriateName);
-        }
-
-        Ok(Box::from(name))
+        check_player_name(name, &self.filtering)
     }
+}
+
+/// Checks the name of a player: the length and the profanity filter of the chosen level. The quiz and the phone game
+/// "Угадай мелодию" use this one function, so the names are judged the same way everywhere.
+pub fn check_player_name(name: &str, filtering: &NameFiltering) -> Result<ImStr, ServerError> {
+    const MIN_NAME_LENGTH: usize = 1;
+    const MAX_NAME_LENGTH: usize = 30;
+
+    let name = name.trim();
+    let name_length = text_len(name);
+    if !(MIN_NAME_LENGTH..=MAX_NAME_LENGTH).contains(&name_length) {
+        return Err(ServerError::InvalidNameLength);
+    }
+
+    // Explicitly allowed wordplay is intentionally exempt from the automatic
+    // classifier: it is not obscene text, only a spoken/visual pun.
+    if is_explicitly_allowed_wordplay(name) {
+        return Ok(Box::from(name));
+    }
+
+    // Hard categories are blocked at every enabled filtering level. The
+    // rustrict classifier then adds the configurable Low/Medium/High layer.
+    // This keeps the distinction clear: a known prohibited root is never
+    // treated as a harmless pun merely because rustrict classified it weakly.
+    if contains_hard_name_term(name)
+        || (!matches!(filtering, NameFiltering::None)
+            && filtering.type_of().is_some_and(|filter_type| name.is(filter_type)))
+    {
+        return Err(ServerError::InappropriateName);
+    }
+
+    Ok(Box::from(name))
 }

@@ -26,6 +26,11 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+use crate::{
+    game::config::check_player_name,
+    types::{NameFiltering, ServerError},
+};
+
 type Tx = mpsc::UnboundedSender<Message>;
 
 /// Players in one room
@@ -206,4 +211,21 @@ async fn player_loop(stream: &mut SplitStream<WebSocket>, tx: Tx, room: String, 
         }
     }
     let _ = host.send(text(json!({"t": "player-leave", "id": id})));
+}
+
+#[derive(Deserialize)]
+pub struct NameCheck {
+    name: String,
+    filtering: Option<NameFiltering>,
+}
+
+/// GET /api/melody/check-name?name=...&filtering=None|Low|Medium|High
+/// The operator's window asks it before a phone player is let into the game: the same rules as the names of the quiz.
+pub async fn check_name(Query(query): Query<NameCheck>) -> axum::Json<Value> {
+    let filtering = query.filtering.unwrap_or(NameFiltering::Medium);
+    match check_player_name(&query.name, &filtering) {
+        Ok(_) => axum::Json(json!({ "ok": true })),
+        Err(ServerError::InvalidNameLength) => axum::Json(json!({ "ok": false, "reason": "Имя должно быть от 1 до 30 символов" })),
+        Err(_) => axum::Json(json!({ "ok": false, "reason": "Это имя не подходит, выберите другое" })),
+    }
 }

@@ -24,6 +24,7 @@ pub fn router() -> Router {
         .route("/api/network-stop", post(local::stop_local_network))
         .route("/api/quiz/socket", get(socket::quiz_socket))
         .route("/api/melody/socket", get(melody_relay::melody_socket))
+        .route("/api/melody/check-name", get(melody_relay::check_name))
         .route("/api/export", post(local::export_quiz))
         .route("/api/save-file", post(local::save_file))
         .route("/api/pick-folder", get(local::pick_folder))
