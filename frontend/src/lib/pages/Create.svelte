@@ -30,6 +30,7 @@
   import { acceptUpload } from "$lib/utils/file";
   import { saveHostScriptDoc } from "$lib/utils/hostScript";
   import ResourceAuthModal from "$components/editor/ResourceAuthModal.svelte";
+  import PackAssetsButton from "$components/editor/PackAssetsButton.svelte";
   import AdminAccess from "$components/editor/AdminAccess.svelte";
   import { bumpOwnedResource, createResourceMeta, isDeveloperSecret, isProtectedForeign, verifySecondName, rememberOwnedResource, type ResourceMeta } from "$lib/resourceAuth";
 
@@ -409,6 +410,7 @@
       <Cog />
       <span>Настройки викторины</span>
     </button>
+    {#if developerAccess}<PackAssetsButton accept=".quizler" />{/if}
   </header>
   {#if resourceLocked}<div class="resource-lock-banner">🔒 Авторский пак: редактирование и экспорт заблокированы до подтверждения данных автора.</div>{/if}
 

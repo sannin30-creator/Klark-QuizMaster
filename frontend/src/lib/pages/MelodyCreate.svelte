@@ -2,6 +2,9 @@
      (title, intro, picture, background music, theme, rules of the mechanic) and then fills it with questions. The form of a question is
      built from the description of the mechanic (utils/melodyMechanics.ts): the most important first, then the answer, then the extras. -->
 <script lang="ts">
+  import PackAssetsButton from "$components/editor/PackAssetsButton.svelte";
+  import AdminAccess from "$components/editor/AdminAccess.svelte";
+  let developerAccess = $state(typeof sessionStorage !== "undefined" && sessionStorage.getItem("klark-developer-access") === "1");
   import { onDestroy } from "svelte";
   import Back from "$assets/icons/back.svg?component";
   import Import from "$assets/icons/import.svg?component";
@@ -20,6 +23,7 @@
   import { parseMidi } from "$lib/utils/melodyMidi";
   import { MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
   import { builtInThemes, readSavedThemes } from "$lib/visualTheme";
+  import { melodyTourThemes } from "$lib/utils/melodyTourThemes";
   import { MECHANICS, SECTION_TITLES, getMechanic, selectableMechanics, type FieldDef, type FieldSection, type FieldValue, type MechanicId } from "$lib/utils/melodyMechanics";
   import {
     MELODY_INTRO_MAX, MELODY_ROUND_NAME_MAX, MELODY_SIZE_DANGER, MELODY_SIZE_WARN, countItems, createGroup, createItem, createMelodyBlobV2,
@@ -461,7 +465,7 @@
     }
   }
 
-  const themeList = () => [...builtInThemes(), ...readSavedThemes()];
+  const themeList = () => [...builtInThemes(), ...melodyTourThemes(), ...readSavedThemes()];
 </script>
 
 <main class="melody-editor">
@@ -473,6 +477,7 @@
     <button class="btn btn--icon" onclick={saveErrorLog}><span>🛠 Журнал ошибок</span></button>
     <button class="btn btn--icon" type="button" onclick={() => (guideVisible = true)} title="Пошаговая инструкция по созданию пака"><span>📘 Инструкция</span></button>
     <button class="btn btn--icon" type="button" onclick={() => (gameSettingsVisible = true)}><span>⚙ Настройки игры</span></button>
+    {#if developerAccess}<PackAssetsButton accept=".quizler" />{/if}
   </header>
 
   <div class="layout">
@@ -631,6 +636,8 @@
     </section>
   </div>
 </main>
+
+<AdminAccess bind:active={developerAccess} />
 
 <!-- choice of the mechanic of a new round -->
 <FloatingModal bind:visible={newRoundVisible}>

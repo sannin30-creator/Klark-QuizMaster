@@ -21,6 +21,12 @@
   import { MELODY_CHANNEL, buildProjectorState } from "$lib/utils/melodyProjector";
   import { moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
   import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, type VisualTheme } from "$lib/visualTheme";
+  import { AUTO_TOUR_THEME, melodyTourThemes, tourThemeId } from "$lib/utils/melodyTourThemes";
+  import { saveMelodyHostScript } from "$lib/utils/melodyHostScript";
+  import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
+  import ConcertStartButton from "$components/ConcertStartButton.svelte";
+  import ConcertOperatorPanel from "$components/ConcertOperatorPanel.svelte";
+  import { closeConcertUrls, concertSetup, findConcertBreak, openConcertPayload, type ConcertPayload } from "$stores/concertStore";
   import { imageStore } from "$stores/imageStore";
   import { mediaStore } from "$stores/mediaStore";
   import { confirmDialog, errorDialog } from "$stores/dialogStore.svelte.ts";
@@ -49,8 +55,66 @@
   // ---- setup -------------------------------------------------------------------------------------------------------
   let pack = $state<MelodyPack | null>(null);
   let teams = $state<{ id: string; name: string }[]>([{ id: v4(), name: "Команда 1" }, { id: v4(), name: "Команда 2" }]);
-  const themes: VisualTheme[] = [...builtInThemes(), ...readSavedThemes()];
-  let themeId = $state("");
+  const themes: VisualTheme[] = [...builtInThemes(), ...melodyTourThemes(), ...readSavedThemes()];
+  let themeId = $state(AUTO_TOUR_THEME);
+
+  // ---- режим концерта и сценарий -----------------------------------------------------------------------------------
+  let concertVisible = $state(false);
+  let concertPayload = $state.raw<ConcertPayload | null>(null);
+  let concertPaused = $state(false);
+  let concertEnded = $state(false);
+  let concertBlocked = $state(false);
+  let concertProgress = $state<{ current: number; duration: number } | null>(null);
+  let concertDoneIds = $state<string[]>([]);
+  let concertNeededHint = $state(false);
+
+  function concertBlocks(): { id: string; name: string }[] {
+    if (!pack) return [];
+    const rounds = useRounds && packV2 ? playableRounds(packV2) : [];
+    return rounds.length ? rounds.map((round, i) => ({ id: round.id, name: round.name.trim() || `Тур ${i + 1}` })) : [{ id: "melody-game", name: pack.name }];
+  }
+  /** The tour that has just ended (between tours) or the last one (after the game). */
+  function endedBlockId(state: MelodyState): string | null {
+    const blocks = concertBlocks();
+    if (state.phase === "finished") return blocks[blocks.length - 1]?.id ?? null;
+    return state.phase === "round_end" && state.extra ? blocks[state.extra.roundIndex]?.id ?? null : null;
+  }
+  const pendingConcert = $derived.by(() => {
+    $concertSetup;
+    const id = view ? endedBlockId(view) : null;
+    const item = id && !concertDoneIds.includes(id) ? findConcertBreak(id) : null;
+    return item ? { id: item.blockId, title: item.title } : null;
+  });
+  function startConcert(blockId: string) {
+    const item = findConcertBreak(blockId);
+    if (!item || concertPayload) return;
+    stopAudio();
+    concertDoneIds = [...concertDoneIds, blockId];
+    concertPaused = concertEnded = concertBlocked = concertNeededHint = false;
+    concertProgress = null;
+    concertPayload = openConcertPayload(item);
+    broadcast();
+  }
+  function finishConcert() {
+    if (!concertPayload) return;
+    concertPayload = null;
+    closeConcertUrls();
+    broadcast();
+    // between tours the game continues by itself
+    if (view?.phase === "round_end") next();
+  }
+  function onConcertMessage(data: any) {
+    if (!concertPayload || data?.id !== undefined && data.id !== concertPayload.id) return;
+    if (data?.type === "concert-ended") { concertEnded = true; if ($concertSetup.mode === "auto") finishConcert(); }
+    else if (data?.type === "concert-progress") concertProgress = { current: Number(data.current) || 0, duration: Number(data.duration) || 0 };
+    else if (data?.type === "concert-blocked") concertBlocked = true;
+    else if (data?.type === "concert-playing") concertBlocked = false;
+  }
+  function downloadScript() {
+    if (!packV2) return;
+    const names = phones ? namedPlayers.map((item) => item.name) : teams.map((team) => team.name.trim()).filter(Boolean);
+    saveMelodyHostScript(packV2, names, phones ? "Игра с телефонов" : "Командная игра", $concertSetup);
+  }
   let autoNext = $state(false);
 
   // ---- game --------------------------------------------------------------------------------------------------------
@@ -65,6 +129,7 @@
   let bgKey = "";
   let bgVolume = 1;
   let marathonSongId = "";
+  let appliedThemeId = "";
   // notes with bets: the parsed MIDI files, the piano that is playing now, the key of the attempt that was played last
   const midiCache = new Map<string, MidiNote[]>();
   let pianoContext: AudioContext | null = null;
@@ -105,6 +170,7 @@
     channel = new BroadcastChannel(MELODY_CHANNEL);
     channel.onmessage = (event) => {
       if (event.data?.type === "state-request") { themeDirty = true; broadcast(); }
+      else onConcertMessage(event.data);
     };
     timerId = setInterval(onTick, 100);
     if (phones) {
@@ -128,6 +194,7 @@
     window.removeEventListener("klark-game-volume-changed", onVolume);
     stopAudio();
     releaseCover();
+    closeConcertUrls();
     channel?.postMessage({ type: "state", state: null, theme: null });
     channel?.close();
   });
@@ -181,10 +248,12 @@
     try {
       const chosen = themes.find((theme) => theme.id === themeId) ?? null;
       projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null;
+      appliedThemeId = themeId;
       themeDirty = true;
       const players = phones ? namedPlayers.map((item) => ({ id: String(item.id), name: item.name })) : teams.map((team) => ({ id: team.id, name: team.name.trim() }));
       engine = useRounds && packV2 ? new MelodyRoundsEngine(packV2, players) : new MelodyEngine(pack, players);
       engine.start();
+      concertDoneIds = [];
       window.dispatchEvent(new Event("klark-menu-music-stop"));
       lastPhase = null;
       openProjector();
@@ -210,21 +279,25 @@
     if (!engine) return;
     const next = engine.snapshot();
     prepareRoundImages(next);
+    void syncTheme(next);
     syncNotes(next);
     if (next.phase === "ready") betsInput = {};
     syncBackground(next);
     syncAudio(next);
     if (next.phase === "reveal" && lastPhase !== "reveal") { revealStartedAt = performance.now(); prepareCover(next); }
     if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = answerLimit(next); answerText = ""; }
+    const justFinished = next.phase === "finished" && lastPhase !== "finished";
     lastPhase = next.phase;
     view = next;
     broadcast();
+    if (justFinished && $concertSetup.mode === "auto") { const id = endedBlockId(next); if (id) startConcert(id); }
   }
 
   function broadcast() {
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
-    const message: Record<string, unknown> = { type: "state", state: buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl }) };
+    const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
+    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -261,7 +334,14 @@
   function judge(correct: boolean) { engine?.judge(correct); refresh(); }
   function togglePause() { if (engine && view) { engine.pause(!view.paused); refresh(); } }
   function skip() { engine?.skip(); refresh(); }
-  function next() { engine?.nextRound(); refresh(); }
+  function next() {
+    if (concertPayload) return;
+    if (view?.phase === "round_end" && pendingConcert) {
+      if ($concertSetup.mode === "auto") startConcert(pendingConcert.id); else concertNeededHint = true;
+      return;
+    }
+    engine?.nextRound(); refresh();
+  }
   function adjust(teamId: string, delta: number) { engine?.adjust(teamId, delta); refresh(); }
 
   async function stopGame() {
@@ -272,6 +352,7 @@
 
   function resetGame() {
     window.dispatchEvent(new Event("klark-menu-music-start"));
+    concertPayload = null; closeConcertUrls();
     engine = null;
     view = null;
     lastPhase = null;
@@ -479,6 +560,18 @@
     if (engine instanceof MelodyRoundsEngine) { engine.answerNow(); refresh(); }
   }
 
+  /** A round can have its own visual theme: the projector changes it when the round begins. */
+  async function syncTheme(state: MelodyState) {
+    const wanted = state.extra?.themeId || (themeId === AUTO_TOUR_THEME ? tourThemeId(state.extra?.mechanic) : themeId);
+    if (wanted === appliedThemeId) return;
+    appliedThemeId = wanted;
+    const chosen = themes.find((theme) => theme.id === wanted) ?? null;
+    try { projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null; } catch { projectorTheme = null; }
+    themeDirty = true;
+    broadcast();
+    broadcast();
+  }
+
   function proceed() {
     if (engine instanceof MelodyRoundsEngine) { engine.proceed(); refresh(); }
   }
@@ -598,7 +691,7 @@
   function onKeydown(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-    if (!view) return;
+    if (!view || concertPayload) return;
     if (!phones && view.phase === "playing" && /^[1-9]$/.test(event.key)) {
       const team = view.teams[Number(event.key) - 1];
       if (team) { event.preventDefault(); buzz(team.id); }
@@ -672,11 +765,17 @@
       <h2>Оформление</h2>
       <label class="field"><span>Визуальная тема экрана</span>
         <select class="input" bind:value={themeId}>
+          <option value={AUTO_TOUR_THEME}>Своё оформление для каждого тура</option>
           <option value="">Без темы (стандартный вид)</option>
           {#each themes as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
         </select>
       </label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
+
+      <div class="row">
+        <button type="button" class="btn" onclick={downloadScript} disabled={!pack}>📄 Сценарий для ведущего</button>
+        <button type="button" class="btn" onclick={() => (concertVisible = true)} disabled={!pack}>🎤 Режим концерта{$concertSetup.enabled ? " · включён" : ""}</button>
+      </div>
 
       <div class="row"><button class="btn btn--primary start" onclick={startGame} disabled={!pack || (phones && namedPlayers.length === 0)}>▶ Начать игру</button></div>
     </section>
@@ -697,7 +796,7 @@
       <div class="status">
         <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
-          {#if view.phase === "intro"}Подводка тура{:else if view.phase === "bets"}Ставки{:else if view.phase === "notes"}Звучат ноты{:else if view.phase === "turn"}Ход игрока{:else if view.phase === "turn_end"}Ход завершён{:else if view.phase === "board"}Выбор ноты{:else if view.phase === "rules"}Правила тура{:else if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
+          {#if view.phase === "intro"}Подводка тура{:else if view.phase === "round_end"}Итоги тура{:else if view.phase === "bets"}Ставки{:else if view.phase === "notes"}Звучат ноты{:else if view.phase === "turn"}Ход игрока{:else if view.phase === "turn_end"}Ход завершён{:else if view.phase === "board"}Выбор ноты{:else if view.phase === "rules"}Правила тура{:else if view.phase === "ready"}Готово к запуску{:else if view.phase === "playing"}{view.paused ? "⏸ Пауза" : "Играет"} · {remaining} сек.{:else if view.phase === "answering"}Отвечает команда{:else}Ответ на экране{/if}
         </span>
       </div>
 
@@ -722,6 +821,12 @@
             <p class="hint">Вопросов в туре: {view.extra.questionCount}. {view.extra.points > 0 ? `За правильный ответ: ${view.extra.points}.` : ""}</p>
             <button class="btn btn--primary big" onclick={proceed}>▶ Начать тур</button>
           {/if}
+        </div>
+      {:else if view.phase === "round_end" && view.extra}
+        <div class="reveal">
+          <h2>Итоги тура «{view.extra.roundName}»</h2>
+          <p class="hint">Таблица показана на проекторе.</p>
+          <button class="btn btn--primary big" onclick={next}>Дальше →</button>
         </div>
       {:else if view.extra?.mechanic === "notes_bet" && view.phase === "ready"}
         <div class="reveal">
@@ -833,7 +938,18 @@
   {/if}
 </main>
 
+<ConcertSetupModal bind:visible={concertVisible} blocks={concertBlocks()} />
+{#if concertPayload}
+  <ConcertOperatorPanel payload={concertPayload} paused={concertPaused} mode={$concertSetup.mode} blocked={concertBlocked} ended={concertEnded} progress={concertProgress}
+    onSeek={(time) => channel?.postMessage({ type: "concert-seek", id: concertPayload?.id, time })}
+    onTogglePause={() => { concertPaused = !concertPaused; broadcast(); }} onFinish={finishConcert} />
+{:else if pendingConcert && $concertSetup.mode === "manual"}
+  <ConcertStartButton floating title={pendingConcert.title} onclick={() => startConcert(pendingConcert!.id)} />
+  {#if concertNeededHint}<p class="concert-hint" role="status">Сначала запустите концертный номер, потом начнётся следующий тур.</p>{/if}
+{/if}
+
 <style>
+  .concert-hint { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 70; padding: .6rem 1rem; border-radius: .6rem; background: #1d2440; color: #fff; }
   .mt { height: 100%; overflow-y: auto; padding: 1rem 1rem 5rem; box-sizing: border-box; display: grid; gap: 1rem; align-content: start; }
   .mt-top { display: flex; gap: 0.6rem; flex-wrap: wrap; }
   .card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 0.8rem; padding: 1.2rem; display: grid; gap: 0.9rem; max-width: 70rem; width: 100%; margin: 0 auto; box-sizing: border-box; }

@@ -3,6 +3,9 @@
   import { onMount } from "svelte";
   import { MELODY_CHANNEL, type MelodyProjectorState } from "$lib/utils/melodyProjector";
   import { installThemeFont, normalizeTheme, resolveThemeScreenKind, themeCss, themeScreen, type ThemeScreenKind, type VisualTheme } from "$lib/visualTheme";
+  import ConcertScreen from "$components/ConcertScreen.svelte";
+  import type { ConcertPayload } from "$stores/concertStore";
+  import { tourOfTheme } from "$lib/utils/melodyTourThemes";
   import { decorationMotion, screenTimelineMs } from "$lib/utils/themeMotion";
 
   let state = $state<MelodyProjectorState | null>(null);
@@ -32,7 +35,8 @@
 
   $effect(() => { installThemeFont(theme); });
 
-  const musicOn = $derived(!state || state.phase === "lobby" || state.phase === "finished");
+  const concert = $derived((state as (MelodyProjectorState & { concert?: (ConcertPayload & { paused: boolean }) | null }) | null)?.concert ?? null);
+  const musicOn = $derived(!concert && (!state || state.phase === "lobby" || state.phase === "finished"));
   $effect(() => {
     if (!music) return;
     music.volume = Math.max(0, Math.min(1, 0.55 * gameVolume));
@@ -55,7 +59,7 @@
   const medals = ["🥇", "🥈", "🥉"];
 </script>
 
-<main class="projector" class:theme-active={!!theme} style={themeCss(theme, themeKind)}>
+<main class="projector" class:theme-active={!!theme} data-tour={tourOfTheme(theme)} style={themeCss(theme, themeKind)}>
   <audio bind:this={music} src="/media/Colorful-Flowers(chosic.com).mp3" loop preload="auto" aria-hidden="true"></audio>
   {#if screen?.decorations?.length}
     <div class="theme-decorations" aria-hidden="true">
@@ -63,6 +67,13 @@
         <img class="theme-decoration" use:decorationMotion={{ decoration, timelineMs: screenTimelineMs(screen) }} src={decoration.src} alt="" style={`left:${decoration.x}%;top:${decoration.y}%;width:${decoration.width}%;height:${decoration.height}%;opacity:${decoration.opacity};transform:translate(-50%,-50%) scaleX(${decoration.flipX ? -1 : 1}) rotate(${decoration.rotation}deg);z-index:${decoration.zIndex};`} />
       {/each}
     </div>
+  {/if}
+
+  {#if concert}
+    <ConcertScreen payload={concert} paused={concert.paused} volume={gameVolume} {channel}
+      onended={() => channel?.postMessage({ type: "concert-ended", id: concert?.id })}
+      onblocked={() => channel?.postMessage({ type: "concert-blocked" })}
+      onplaying={() => channel?.postMessage({ type: "concert-playing" })} />
   {/if}
 
   <section class="stage">
@@ -80,6 +91,14 @@
       <h1>Правила тура</h1>
       <p class="sub intro-text">{state.rounds.rulesText}</p>
       <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
+    {:else if state.phase === "round_end" && state.rounds}
+      <p class="kicker">ИТОГИ ТУРА {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
+      <h1>{state.rounds.roundName}</h1>
+      <ol class="standings">
+        {#each [...state.teams].sort((a, b) => b.score - a.score) as team, index}
+          <li><span class="place">{index + 1}</span><span class="name">{team.name}</span><b>{team.score}</b></li>
+        {/each}
+      </ol>
     {:else if state.phase === "bets" && state.rounds?.notes}
       <p class="kicker">{state.rounds.roundName.toUpperCase()} · СТАВКИ</p>
       <h1>За сколько нот вы узнаете песню?</h1>
@@ -201,6 +220,10 @@
   .bets { list-style: none; display: flex; gap: 0.8rem; flex-wrap: wrap; justify-content: center; margin: 0; padding: 0; font-size: clamp(1rem, 2vw, 1.8rem); }
   .bets li { padding: 0.3rem 0.9rem; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); }
   .bets--now { background: var(--quiz-theme-accent, #e0457b) !important; color: #fff; font-weight: 800; }
+  .standings { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; width: min(80vw, 46rem); }
+  .standings li { display: grid; grid-template-columns: 3rem 1fr auto; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem; border-radius: 0.8rem; background: color-mix(in srgb, currentColor 10%, transparent); font-size: clamp(1.2rem, 2.6vw, 2.4rem); text-align: left; }
+  .standings li:first-child { background: var(--quiz-theme-accent, #e0457b); color: #fff; }
+  .standings .place { font-weight: 800; opacity: 0.8; }
   .intro-image { max-width: min(60vw, 60rem); max-height: 40vh; object-fit: contain; border-radius: 1rem; }
   .intro-text { max-width: 60rem; white-space: pre-line; line-height: 1.35; }
   .lyrics { white-space: pre-line; font-style: italic; }

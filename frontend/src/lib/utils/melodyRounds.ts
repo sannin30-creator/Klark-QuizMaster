@@ -57,6 +57,8 @@ export interface MelodyRoundsView {
   turn: MelodyTurnView | null;
   /** A message for the operator (for example, that a round was skipped) */
   notice: string;
+  /** id of the visual theme of the round ("" = the theme chosen for the game) */
+  themeId: string;
   /** uuid of the MIDI file of a "notes" question */
   midi: string | null;
   /** The bets of a "notes" question */
@@ -94,12 +96,12 @@ export interface MelodyBoardView {
   categories: { name: string; cells: { id: string; price: number; used: boolean }[] }[];
 }
 
-type Step = { kind: "intro" | "rules" | "question" | "board" | "marathon"; round: number; question: number };
+type Step = { kind: "intro" | "rules" | "question" | "board" | "marathon" | "round_end"; round: number; question: number };
 
 interface Prepared {
   song: MelodySong;
   guessTime: number;
-  view: Omit<MelodyRoundsView, "roundIndex" | "roundCount" | "roundName" | "mechanic" | "mechanicTitle" | "introText" | "introImage" | "rulesText" | "backgroundAudio" | "backgroundVolume" | "questionIndex" | "questionCount" | "board" | "turn" | "notice" | "notes">;
+  view: Omit<MelodyRoundsView, "roundIndex" | "roundCount" | "roundName" | "mechanic" | "mechanicTitle" | "introText" | "introImage" | "rulesText" | "backgroundAudio" | "backgroundVolume" | "questionIndex" | "questionCount" | "board" | "turn" | "notice" | "notes" | "themeId">;
 }
 
 const text = (fields: Record<string, FieldValue>, key: string): string => (typeof fields[key] === "string" ? (fields[key] as string).trim() : "");
@@ -229,6 +231,8 @@ export class MelodyRoundsEngine {
       else if (round.mechanic === "marathon") this.steps.push({ kind: "marathon", round: roundIndex, question: -1 });
       else for (let question = 0; question < count; question++) this.steps.push({ kind: "question", round: roundIndex, question });
       this.totalQuestions += count;
+      // the standings after a round (the last round has the final results instead)
+      if (roundIndex < this.rounds.length - 1) this.steps.push({ kind: "round_end", round: roundIndex, question: -1 });
     }
     this._teams = teams.map((team) => ({ id: team.id, name: team.name, score: 0, streak: 0, correct: 0, out: false }));
     this._chooser = this._teams[0]?.id ?? null;
@@ -265,6 +269,7 @@ export class MelodyRoundsEngine {
     const step = this.steps[index];
     if (!step) { this._phase = "finished"; return; }
     if (step.kind === "intro") this._phase = "intro";
+    else if (step.kind === "round_end") this._phase = "round_end";
     else if (step.kind === "rules") this._phase = "rules";
     else if (step.kind === "marathon") {
       const round = this.rounds[step.round];
@@ -443,7 +448,7 @@ export class MelodyRoundsEngine {
       else this._phase = "board";
       return;
     }
-    if (this._phase === "reveal" || this._phase === "intro" || this._phase === "rules") this.enter(this._step + 1);
+    if (this._phase === "reveal" || this._phase === "intro" || this._phase === "rules" || this._phase === "round_end") this.enter(this._step + 1);
   }
 
   play() {
@@ -609,6 +614,7 @@ export class MelodyRoundsEngine {
         board: null,
         turn: null,
         notice: this._notice,
+        themeId: round.theme_id,
         notes: null
       };
       if (round.mechanic === "notes_bet") {

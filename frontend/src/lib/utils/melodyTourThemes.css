@@ -1,0 +1,35 @@
+/* Мотивы туров: каждый повторяет то, что происходит в туре технически. */
+.projector[data-tour]::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+
+/* Классика: крутится пластинка */
+.projector[data-tour="classic"] .disc { background: radial-gradient(circle, #e0a93b 0 24%, transparent 25%), repeating-radial-gradient(circle, #101010 0 3px, #2b2b2b 4px 6px); box-shadow: 0 1rem 3rem #0009; }
+
+/* Угадай слово: листок с текстом, пропуск выделен маркером */
+.projector[data-tour="missing_word"]::before { background: linear-gradient(90deg, transparent 6rem, #c2362f66 6rem calc(6rem + 2px), transparent 0), repeating-linear-gradient(transparent 0 3.4rem, #1d244022 3.4rem calc(3.4rem + 2px)); }
+.projector[data-tour="missing_word"] .song-text { line-height: 1.7; }
+.projector[data-tour="missing_word"] .gap { background: #ffe45c; border-radius: 0.3rem; }
+.projector[data-tour="missing_word"] .disc { width: clamp(4rem, 12vh, 8rem); font-size: clamp(2rem, 6vh, 4rem); }
+
+/* По нотам: пять линеек нотного стана, ставки — нотами */
+.projector[data-tour="notes_bet"]::before { top: 30%; bottom: 30%; background: repeating-linear-gradient(#ffffff2e 0 3px, transparent 3px 25%); }
+.projector[data-tour="notes_bet"] .bets li::before { content: "♪ "; }
+.projector[data-tour="notes_bet"] .disc { aspect-ratio: 1.35; transform: rotate(-20deg); animation: none; }
+
+/* Задом наперёд: бобина крутится назад, полоса времени идёт справа налево */
+.projector[data-tour="reverse"]::before { background: repeating-linear-gradient(90deg, #ffffff14 0 1.6rem, transparent 1.6rem 3rem) top / 100% 2rem no-repeat, repeating-linear-gradient(90deg, #ffffff14 0 1.6rem, transparent 1.6rem 3rem) bottom / 100% 2rem no-repeat; }
+.projector[data-tour="reverse"] .disc { font-size: 0; background: radial-gradient(circle, #ff7a59 0 14%, transparent 15% 62%, #0b5a54 63%), conic-gradient(#0000 0 60deg, #cfeee8 0 120deg, #0000 0 180deg, #cfeee8 0 240deg, #0000 0 300deg, #cfeee8 0); animation-direction: reverse; }
+.projector[data-tour="reverse"] .bar { transform: scaleX(-1); }
+
+/* Угадай артиста: луч прожектора и силуэт исполнителя */
+.projector[data-tour="artist"]::before { background: conic-gradient(from 155deg at 50% -8%, transparent, #ffd9f033 25deg, transparent 50deg); }
+.projector[data-tour="artist"] .disc { animation: none; font-size: 0; background: radial-gradient(circle at 50% 38%, #07030f 0 17%, transparent 18%), radial-gradient(ellipse at 50% 90%, #07030f 0 36%, transparent 37%), #ffd9f0; box-shadow: 0 0 5rem #ff5fb088; }
+.projector[data-tour="artist"] .cover { border-radius: 50%; aspect-ratio: 1; }
+
+/* Марафон: дорожки и крупный секундомер */
+.projector[data-tour="marathon"]::before { top: 66%; background: repeating-linear-gradient(#ffffff26 0 4px, #a8452f55 4px 25%); }
+.projector[data-tour="marathon"] .disc { display: none; }
+.projector[data-tour="marathon"] .timer { display: grid; place-items: center; width: 38vh; aspect-ratio: 1; border-radius: 50%; border: 1.2vh solid #d8f23c; font-size: 14vh; }
+
+/* Категории: светящиеся клавиши музыкального автомата */
+.projector[data-tour="categories"]::before { inset: 1rem; border: 4px solid #2ee6e6; border-radius: 3rem; box-shadow: 0 0 2rem #2ee6e688, inset 0 0 2rem #2ee6e655; }
+.projector[data-tour="categories"] .note { border-radius: 0.3rem 0.3rem 1.2rem 1.2rem; box-shadow: 0 0 1.2rem #2ee6e6aa; color: #120526; }

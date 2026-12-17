@@ -7,13 +7,16 @@
   import Back from "$assets/icons/back.svg?component";
   import stateContext from "$lib/context/state";
   import { TEXT_SHADOW_PRESETS, normalizeTextShadow, textShadowCss, type ThemeTextShadow, builtInThemes, cloneTheme, createThemeId, installThemeFont, normalizeTheme, DEFAULT_VIDEO_OVERLAY_STYLE, readSavedFonts, readSavedThemes, readFavoriteThemes, hydrateThemeAssets, hydrateThemeAssetsList, prepareThemeForGame, themeCss, writeSavedFonts, writeSavedThemesWithAssets, writeFavoriteThemesWithAssets, defaultSystemLayers, type ThemeDecoration, type ThemeFont, type ThemeFontRole, type VisualTheme, type ThemeScreenKind, type ThemeScreen, type ThemeLayer, type ThemeAnimatableProperty, type ThemeEasing, type ThemeKeyframe } from "$lib/visualTheme";
+  import { melodyTourThemes } from "$lib/utils/melodyTourThemes";
   import { acceptUpload } from "$lib/utils/file";
   import { startDownload } from "$lib/utils/file";
+  import { buildThemeAssetsZip } from "$lib/utils/themeAssetsExport";
+  import { pickQuizFolder, saveLocalFile } from "$lib/api/http";
   import { exportVisualPack, importVisualPack } from "$lib/visualPack";
   import { errorTitle } from "$lib/versions";
   import { CURRENT_GAME_TYPE } from "$lib/resourceAuth";
   import { loadQuizVisualPacks } from "$lib/utils/format";
-  import { errorDialog } from "$stores/dialogStore.svelte.ts";
+  import { errorDialog, confirmDialog } from "$stores/dialogStore.svelte.ts";
   import { createData } from "$stores/createStore";
   import HelpTooltip from "$components/editor/HelpTooltip.svelte";
   import ResourceAuthModal from "$components/editor/ResourceAuthModal.svelte";
@@ -21,7 +24,7 @@
   import { bumpOwnedResource, createResourceMeta, isProtectedForeign, verifySecondName, rememberOwnedResource, type ResourceMeta } from "$lib/resourceAuth";
 
   const app = stateContext.get();
-  const builtins = builtInThemes();
+  const builtins = [...builtInThemes(), ...melodyTourThemes()];
   const fontRoles: { id: ThemeFontRole; label: string }[] = [
     { id: "title", label: "Заголовки" },
     { id: "question", label: "Вопросы" },
@@ -986,6 +989,26 @@
     startDownload(`${theme.name.replace(/[^\p{L}\p{N}_-]+/gu, "_")}.klarkpack`, new Blob([bytes], { type: "application/zip" }));
   }
 
+  // Только администратор: исходные картинки, видео и шрифты открытой темы одним архивом.
+  let extracting = $state(false);
+  async function exportThemeAssets() {
+    if (!developerAccess || extracting) return;
+    extracting = true;
+    try {
+      const folder = await pickQuizFolder();
+      if (!folder) return;
+      const { bytes, count, problems } = await buildThemeAssetsZip(await prepareThemeForGame(editing));
+      if (!count && !problems.length) { errorDialog("Нечего выгружать", "В этой теме нет картинок, видео и своих шрифтов."); return; }
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+      const path = await saveLocalFile(new Blob([bytes as BlobPart], { type: "application/zip" }), folder, `${editing.name} — материалы ${stamp}.zip`);
+      await confirmDialog("Материалы выгружены", `Файлов темы: ${count}. Архив: ${path}${problems.length ? `. Замечаний: ${problems.length}, они перечислены в файле СОСТАВ.txt.` : ""}`);
+    } catch (error) {
+      errorDialog("Не удалось выгрузить материалы", error instanceof Error ? error.message : "Неизвестная ошибка");
+    } finally {
+      extracting = false;
+    }
+  }
+
   async function importTheme() {
     const file = await acceptUpload(".klarktheme,.klarkpack,application/json,application/zip");
     if (!file) return;
@@ -1130,7 +1153,7 @@
 
 <audio bind:this={visualMusic} src="/media/Transcendence-chosic.com_.mp3" loop preload="auto" aria-hidden="true"></audio>
 <main class="main">
-  <header class="topbar"><button class="btn btn--icon" onclick={app.setHome}><Back /><span>Назад</span></button><div><h1>Создание визуала игры <HelpTooltip id="visuals-main" text="Здесь можно настроить общий цветовой стиль и шрифты пака, а фон, иконки и анимацию — отдельно для каждого экрана. Начните с готовой темы и при необходимости создайте её копию." /></h1><p>Оформление всех основных экранов, декоративных элементов и отдельных шрифтов.</p></div><div class="top-actions" data-tour="visuals-actions"><button class="btn" onclick={importTheme}>📥 Импорт темы</button><button class="btn" type="button" data-tour="visuals-guide" onclick={() => (themeGuideVisible = true)} title="Пошаговая инструкция по созданию визуальной темы">📘 Как создать тему?</button><button class="btn" onclick={openGameVisualPacks}>📦 Визуальные паки из игры</button><button class="btn" onclick={newTheme}>＋ Новая тема</button></div></header>
+  <header class="topbar"><button class="btn btn--icon" onclick={app.setHome}><Back /><span>Назад</span></button><div><h1>Создание визуала игры <HelpTooltip id="visuals-main" text="Здесь можно настроить общий цветовой стиль и шрифты пака, а фон, иконки и анимацию — отдельно для каждого экрана. Начните с готовой темы и при необходимости создайте её копию." /></h1><p>Оформление всех основных экранов, декоративных элементов и отдельных шрифтов.</p></div><div class="top-actions" data-tour="visuals-actions"><button class="btn" onclick={importTheme}>📥 Импорт темы</button><button class="btn" type="button" data-tour="visuals-guide" onclick={() => (themeGuideVisible = true)} title="Пошаговая инструкция по созданию визуальной темы">📘 Как создать тему?</button><button class="btn" onclick={openGameVisualPacks}>📦 Визуальные паки из игры</button><button class="btn" onclick={newTheme}>＋ Новая тема</button>{#if developerAccess}<button class="btn" type="button" onclick={exportThemeAssets} disabled={extracting}>{extracting ? "Выгрузка…" : "🗂 Выгрузить материалы темы"}</button>{/if}</div></header>
   <div class="layout" style={`--library-width:${libraryWidth}px;--inspector-width:${inspectorWidth}px`}>
     <aside class="library" data-tour="visuals-library">
       {#if animationTarget()}
