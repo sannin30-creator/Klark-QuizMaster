@@ -2,8 +2,9 @@
 use std::{process::{Child, Command, Stdio}, sync::Mutex, thread, time::Duration};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+// async: в Windows создание окна из синхронной команды зависает, и окно остаётся белым.
 #[tauri::command]
-fn open_projector_window(app: tauri::AppHandle, url: String, reload: Option<bool>) -> Result<bool, String> {
+async fn open_projector_window(app: tauri::AppHandle, url: String, reload: Option<bool>) -> Result<bool, String> {
     // Projector windows may only navigate to the app's own local server.
     if !(url.starts_with("http://127.0.0.1:8787/") || url == "http://127.0.0.1:8787") {
         return Err("Недопустимый адрес окна проектора".to_string());
@@ -51,8 +52,9 @@ fn open_projector_window(app: tauri::AppHandle, url: String, reload: Option<bool
 }
 
 
+// async: в Windows создание окна из синхронной команды зависает, и окно остаётся белым.
 #[tauri::command]
-fn open_print_window(app: tauri::AppHandle, html: String) -> Result<(), String> {
+async fn open_print_window(app: tauri::AppHandle, html: String) -> Result<(), String> {
     // Only the app's own local origin is loaded; generated document markup is
     // supplied by the trusted frontend and injected after the WebView loads.
     let url = "http://127.0.0.1:8787/".parse().map_err(|e| format!("Некорректный адрес окна печати: {e}"))?;

@@ -33,6 +33,8 @@ pnpm --dir frontend run dev     # интерфейс в режиме разра�
 
 Полная инструкция: [docs/REPOSITORY_GUIDE_RU.md](docs/REPOSITORY_GUIDE_RU.md).
 
+Контекст проекта (для людей и нейросетей, начинать отсюда): [PROJECT_CONTEXT_RU.md](PROJECT_CONTEXT_RU.md). Игра «Угадай мелодию»: [docs/MELODY_V2_RU.md](docs/MELODY_V2_RU.md). Образец игры на 50 вопросов: [docs/examples/NEWYEAR_SCENARIO_RU.md](docs/examples/NEWYEAR_SCENARIO_RU.md).
+
 ## Лицензии
 
 Код: MIT (`LICENSE.md`). Правила игры «Угадай мелодию» адаптированы из Crashtune (PolyForm Noncommercial 1.0.0),
