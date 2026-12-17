@@ -6,7 +6,7 @@ eada710e9f1ec504  .github/workflows-upstream/README.txt
 b19f9764e52af70f  .github/workflows/build-frontend.yml
 ed76d37afaccf36c  .github/workflows/build.yml
 7ff1f7592bbfa738  .github/workflows/windows-desktop.yml
-638d033102bc625d  .gitignore
+92d80eb3e8b9b2af  .gitignore
 418091b605e403a9  .vscode/extensions.json
 8ef17996edbfe3a5  BUILD_README_RU.txt
 3c0fb811b7c97d52  Klark.VisualPack.Box_README_RU.md
@@ -14,7 +14,8 @@ ed76d37afaccf36c  .github/workflows/build.yml
 9eca240022480255  MEDIA_AND_THEMES_WORKFLOW_RU.md
 be3dd2b4c3d53b4c  MEDIA_LIBRARY_RU.md
 4902fcca26bdb2b8  NETWORK_MODE_RU.md
-11a288da15db632a  README.md
+639c765195eb1003  PROJECT_CONTEXT_RU.md
+06af2198c68e829b  README.md
 a29160495a26aaf6  TAURI_DESKTOP_BUILD_RU.md
 55bd9196cb75c59f  TEAM_MODE_RU.md
 9831e63f17c9d6b5  THIRD_PARTY_NOTICES.md
@@ -62,7 +63,7 @@ c786ce384cf4990c  captain-definition
 a14d89f8871afdeb  docker-compose.yml
 fccf708d0fe9f1a6  docs/AI_HANDOFF_RU.md
 46ef401ed83dda99  docs/AI_HANDOFF_RU_Klark_QuizMaster.md
-02def08cf8d393a8  docs/MELODY_V2_RU.md
+3eb325e602686df4  docs/MELODY_V2_RU.md
 7eb0a4ca767fedd3  docs/REPOSITORY_GUIDE_RU.md
 85527d9baeba0210  docs/UPSTREAM_README.md
 ba8e3405c65583d2  docs/changelog/V1.1.9_PERFORMANCE_AUDIT_RU.md
@@ -82,6 +83,7 @@ f2c24dfb28c10602  docs/changelog/V1.3.0_VIDEO_FLOW_MOTION_RU.md
 3b7b01c9bd1ccc74  docs/changelog/V1.4.0_CHANGES_RU.md
 d3573534d162e86a  docs/changelog/V1.5.0_CHANGES_RU.md
 877ee520bfe3745f  docs/changelog/V1.6.0_CHANGES_RU.md
+d42382ed4038e118  docs/examples/NEWYEAR_SCENARIO_RU.md
 912f6339fdcaf5e7  docs/history/AUTOLOG_ANALYSIS_2026-09-22_RU.md
 92ae3e22aecf2b30  docs/history/AUTOLOG_V10.14_RU.md
 893146ddea22fb67  docs/history/BUILD_FIX_RU.md
@@ -419,10 +421,10 @@ de58081c547fdda4  frontend/src/lib/pages/Game.svelte
 a9750a90fbaea953  frontend/src/lib/pages/Home.svelte
 0cbbcfafd12384a7  frontend/src/lib/pages/Loading.svelte
 ac5fe797327581ed  frontend/src/lib/pages/MelodyCreate.svelte
-10ed61a628ffa3b9  frontend/src/lib/pages/MelodyPhone.svelte
+bb2a62b8d4edba30  frontend/src/lib/pages/MelodyPhone.svelte
 d495d6dde56157ba  frontend/src/lib/pages/MelodyPhones.svelte
-bcce288de6dd8330  frontend/src/lib/pages/MelodyProjector.svelte
-f84f76cacbb98f02  frontend/src/lib/pages/MelodyTeams.svelte
+29112d21d3bbbaa4  frontend/src/lib/pages/MelodyProjector.svelte
+abbe50d297187d2a  frontend/src/lib/pages/MelodyTeams.svelte
 8f88c731f2837caf  frontend/src/lib/pages/PhoneHost.svelte
 04cdc425cf53394a  frontend/src/lib/pages/Teams.svelte
 43d759a4e1aae61a  frontend/src/lib/pages/Visuals.svelte
@@ -460,7 +462,7 @@ cbccf3802a483de8  frontend/src/lib/utils/format.ts
 43e1a094d1ef3669  frontend/src/lib/utils/hostScript.ts
 9bd007e6d726c7db  frontend/src/lib/utils/keepAwake.ts
 0310f3c80ca21b84  frontend/src/lib/utils/mediaMime.ts
-a6520b21eca6e313  frontend/src/lib/utils/melodyEngine.ts
+c7f047ce45f29093  frontend/src/lib/utils/melodyEngine.ts
 495e67ad241b0d08  frontend/src/lib/utils/melodyFormat.ts
 1db15d5db872a822  frontend/src/lib/utils/melodyGuess.ts
 a192f0e6b09776b4  frontend/src/lib/utils/melodyMechanics.ts
@@ -470,7 +472,7 @@ a192f0e6b09776b4  frontend/src/lib/utils/melodyMechanics.ts
 a1461c3be694269d  frontend/src/lib/utils/melodyProjector.ts
 c17acb1db09ca4fb  frontend/src/lib/utils/melodyReverse.ts
 f48ac06adce4e172  frontend/src/lib/utils/melodyRoom.ts
-39e9536e23ffb346  frontend/src/lib/utils/melodyRounds.ts
+81ebbf23e6c91352  frontend/src/lib/utils/melodyRounds.ts
 8a840c561671a5eb  frontend/src/lib/utils/messages.ts
 76b5b8a5ed07262d  frontend/src/lib/utils/paperDocx.ts
 0c95323e6c9f52fc  frontend/src/lib/utils/paperExcel.ts
@@ -509,7 +511,7 @@ a6befb9e2c64afbb  media/themes/music/theme.json
 e47222b8150e8157  media/themes/paper/theme.json
 b78a8c1257a2f141  media/themes/space/theme.json
 961b26ed53a4784d  media/themes/sport/theme.json
-a74bf6c4ffdd877e  package.json
+701d59f25521106d  package.json
 454225e8e0b5ea46  pnpm-lock.yaml
 16d113062199e4e9  pnpm-workspace.yaml
 597af2bfab1c6165  scripts/check-files.mjs
@@ -521,4 +523,15 @@ b6fea74c94a226f9  src-tauri/capabilities/default.json
 ded1165145d04395  src-tauri/permissions/projector.toml
 dd23652225d4eace  src-tauri/src/main.rs
 5dea26288e10bbd3  src-tauri/tauri.conf.json
+cd0474227f09b787  tools/demo-pack/build_newyear_pack.py
+ae51bfbdf08150d0  tools/demo-pack/newyear_data.py
+a57023582d8c3e4d  tools/demo-pack/verify_pack.cjs
 a75c76e174bbe880  tools/embed-icon.ps1
+50b1aa92777ee72f  tools/melody-tests/01-artist-and-words.test.cjs
+afbf76bafe5a896a  tools/melody-tests/02-board.test.cjs
+ae13d500e3ceaf58  tools/melody-tests/03-marathon.test.cjs
+9f91730cca8d6b84  tools/melody-tests/04-notes-bet.test.cjs
+68c36173ca1fa422  tools/melody-tests/05-reverse.test.cjs
+23b852d3eabf811b  tools/melody-tests/06-midi.test.cjs
+d4e27fa85e652d5e  tools/melody-tests/fixtures/t.mid
+e8b70c6a1b61813e  tools/melody-tests/run.cjs
