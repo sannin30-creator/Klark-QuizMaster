@@ -81,13 +81,15 @@ async fn open_print_window(app: tauri::AppHandle, html: String) -> Result<(), St
 }
 
 #[tauri::command]
-fn set_projector_fullscreen(app: tauri::AppHandle, fullscreen: bool) -> Result<(), String> {
+fn set_projector_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
     let window = app.get_webview_window("team-projector")
         .ok_or_else(|| "Окно проектора ещё не открыто".to_string())?;
+    // Переключатель: состояние берётся у самого окна, поэтому не расходится после его повторного открытия.
+    let fullscreen = !window.is_fullscreen().map_err(|e| format!("Не удалось определить режим окна проектора: {e}"))?;
     window.set_fullscreen(fullscreen)
         .map_err(|e| format!("Не удалось изменить полноэкранный режим проектора: {e}"))?;
     let _ = window.set_focus();
-    Ok(())
+    Ok(fullscreen)
 }
 
 #[tauri::command]
