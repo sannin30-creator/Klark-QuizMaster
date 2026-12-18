@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { get } from "svelte/store";
   import { onMount, untrack } from "svelte";
   import Crown from "$assets/icons/crown.svg?component";
@@ -4122,7 +4123,7 @@
 
 {#if !projector}<div class="team-version-badge">Klark.QuizMaster <b>v{APP_VERSION}</b></div>{/if}
 {#if !projector && running && !concertPayload}
-  <button class="btn teams-screen-btn" type="button" onclick={showProjectorScreen} title="Если окно экрана проектора закрыто, оно откроется снова. Если уже открыто — просто выйдет на передний план.">🖥 Включить экран</button>
+  <div class="teams-screen-btn"><button class="btn" type="button" onclick={showProjectorScreen} title="Если окно экрана проектора закрыто, оно откроется снова. Если уже открыто — просто выйдет на передний план.">🖥 Включить экран</button><ProjectorFullscreenButton /></div>
 {/if}
 
 {#if !projector && concertPayload}
@@ -4401,7 +4402,7 @@
   {/if}
   <div class="wizard-step"><span class="wizard-number">3</span><div><h2>Подготовьте участников и экран</h2><p>Проверьте команды, при необходимости включите проектор, затем нажмите единственную кнопку запуска.</p></div></div>
 
-      <div class="control-head" data-tour="teams-projector"><h2>Команды <HelpTooltip id="team-projector" text="Откройте окно проектора, затем вручную перенесите его на второй экран и нажмите F11." /></h2><div class="control-head-actions"><button class="btn" onclick={openWindowsDisplaySettings}>⚙ Настройки Windows</button><button class="btn" onclick={() => openProjector()}>🖥 Включить экран</button></div></div><p class="projector-manual-help"><strong>Как вывести проектор вручную:</strong> подключите второй монитор или проектор, откройте <strong>«Настройки Windows»</strong> → «Система» → «Дисплей» и выберите режим <strong>«Расширить эти дисплеи»</strong>. Нажмите «Включить экран», перетащите открывшееся окно проектора на второй экран и нажмите <strong>F11</strong> для полноэкранного режима. Чтобы выйти из него, нажмите <strong>F11</strong> ещё раз.</p>
+      <div class="control-head" data-tour="teams-projector"><h2>Команды <HelpTooltip id="team-projector" text="Откройте окно проектора, затем вручную перенесите его на второй экран и нажмите F11." /></h2><div class="control-head-actions"><button class="btn" onclick={openWindowsDisplaySettings}>⚙ Настройки Windows</button><button class="btn" onclick={() => openProjector()}>🖥 Включить экран</button><ProjectorFullscreenButton /></div></div><p class="projector-manual-help"><strong>Как вывести проектор вручную:</strong> подключите второй монитор или проектор, откройте <strong>«Настройки Windows»</strong> → «Система» → «Дисплей» и выберите режим <strong>«Расширить эти дисплеи»</strong>. Нажмите «Включить экран», перетащите открывшееся окно проектора на второй экран и нажмите <strong>F11</strong> для полноэкранного режима. Чтобы выйти из него, нажмите <strong>F11</strong> ещё раз.</p>
       {#each teams as team, index}
         <div class="team-row" data-tour="teams-row">
           <input class="input" bind:value={team.name} aria-label={`Название команды ${index + 1}`} />
@@ -4997,7 +4998,7 @@
   .presentation-start-bg{position:absolute;inset:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat}
   .presentation-start-bg::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.55))}
   .presentation-start-text{max-width:60rem;margin:1rem 0 0;font-size:clamp(1.1rem,2.4vw,2.2rem);line-height:1.4}
-  .teams-screen-btn{position:fixed;right:7rem;bottom:.8rem;z-index:60;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+  .teams-screen-btn{display:flex;gap:.5rem;position:fixed;right:7rem;bottom:.8rem;z-index:60;box-shadow:0 4px 16px rgba(0,0,0,.35)}
   /* v1.14: the answer cards and letter badges of the team projector follow the visual theme exactly like the phone-game projector,
      so both games look the same with the same theme */
   .projector.theme-active .projector-answer{background:var(--quiz-theme-answer-bg,var(--quiz-theme-answer));color:var(--quiz-theme-answer-text);border-radius:var(--quiz-theme-radius);box-shadow:0 8px 22px rgba(0,0,0,.12)}

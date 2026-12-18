@@ -52,9 +52,10 @@
   // v1.9: every game shows only its own screens
   const QUIZ_ONLY = ["question", "question-image", "question-video", "question-music", "answer-commentary", "intro", "finish"];
   const MELODY_ONLY = ["melody-play", "melody-reveal"];
+  const MELODY_LABELS: Record<string, string> = { results: "🏁 Тур завершён (итоги)", pause: "⏸ Пауза" };
   const screenKinds = $derived(
     $gameKind === "melody"
-      ? allScreenKinds.filter((item) => !QUIZ_ONLY.includes(item.id))
+      ? allScreenKinds.filter((item) => !QUIZ_ONLY.includes(item.id)).map((item) => MELODY_LABELS[item.id] ? { ...item, label: MELODY_LABELS[item.id] } : item)
       : allScreenKinds.filter((item) => !MELODY_ONLY.includes(item.id))
   );
 
@@ -1289,7 +1290,7 @@
         {:else if screenKind === "intro"}
           <div class="screen-center"><div class="meta">СЛЕДУЮЩИЙ ТУР</div><h1>Тайны космоса</h1><p>10 вопросов · 30 секунд на вопрос · 100 баллов</p><p>Экспресс-повторы в конце тура есть</p></div>
         {:else if screenKind === "results"}
-          <div class="screen-center"><div class="meta">ПРОМЕЖУТОЧНЫЕ РЕЗУЛЬТАТЫ</div><h1>Результаты тура</h1><div class="fake-table"><b>1. Команда «Звёзды»</b><strong>850</strong><b>2. Команда «Орбита»</b><strong>720</strong><b>3. Команда «Комета»</b><strong>610</strong></div></div>
+          <div class="screen-center"><div class="meta">{$gameKind === "melody" ? "ТУР ЗАВЕРШЁН · ИТОГИ ТУРА 1 ИЗ 3" : "ПРОМЕЖУТОЧНЫЕ РЕЗУЛЬТАТЫ"}</div><h1>{$gameKind === "melody" ? "Угадай по первым нотам" : "Результаты тура"}</h1><div class="fake-table"><b>1. Команда «Звёзды»</b><strong>850</strong><b>2. Команда «Орбита»</b><strong>720</strong><b>3. Команда «Комета»</b><strong>610</strong></div></div>
         {:else if screenKind === "finish"}
           <div class="screen-center"><h1>Тур завершён</h1></div>
         {:else if screenKind === "final"}

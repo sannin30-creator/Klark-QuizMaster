@@ -23,6 +23,7 @@ export interface MelodyProjectorState {
   result: { kind: "correct" | "timeout" | "skipped"; teamName: string | null; points: number } | null;
   /** v1.15: the game with rounds. The answer of the question is inside only in the "reveal" phase. */
   rounds?: MelodyProjectorRounds | null;
+  videoUrl?: string | null;
 }
 
 export interface MelodyProjectorRounds {
@@ -58,6 +59,8 @@ export interface MelodyProjectorRounds {
 export interface MelodyProjectorUrls {
   introImage: string | null;
   revealImage: string | null;
+  /** v1.16: a video clip of the question (classic round): the projector shows it without sound, the sound plays in the operator window */
+  video?: string | null;
 }
 
 export function buildProjectorState(state: MelodyState, packName: string, coverUrl: string | null, urls: MelodyProjectorUrls | null = null): MelodyProjectorState {
@@ -82,6 +85,7 @@ export function buildProjectorState(state: MelodyState, packName: string, coverU
         : { title: state.song.title, artist: state.song.artist, year: state.song.year, coverUrl })
       : null,
     result: state.result ? { kind: state.result.kind, teamName: nameOf(state.result.teamId), points: state.result.points } : null,
+    videoUrl: urls?.video ?? null,
     rounds: state.extra
       ? {
           roundIndex: state.extra.roundIndex, roundCount: state.extra.roundCount, roundName: state.extra.roundName, mechanicTitle: state.extra.mechanicTitle,

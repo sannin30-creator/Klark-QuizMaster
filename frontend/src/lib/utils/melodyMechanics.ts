@@ -226,7 +226,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "streak_bonus", label: "Бонус за серию", kind: "bool", def: true, section: "main" }
     ],
     itemFields: [
-      { key: "audio", label: "Мелодия", kind: "audio", section: "main", required: true },
+      { key: "audio", label: "Мелодия или видеоклип", kind: "audio", section: "main", required: true, help: "Можно загрузить MP4 или WebM: на втором экране пойдёт клип, а внизу появится подсказка, если она есть." },
       { key: "answer_title", label: "Название песни", kind: "text", section: "main", required: true, maxLength: 100 },
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "main", maxLength: 100 },
       { key: "year", label: "Год", kind: "text", section: "extra", maxLength: 20 },

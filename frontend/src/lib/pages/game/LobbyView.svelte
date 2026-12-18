@@ -1,5 +1,6 @@
 <!-- Game view when the state is in the "Lobby" -->
 <script lang="ts">
+  import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { moveToSecondScreen, openOrFocusProjector, projectorUrl } from "$lib/utils/projectorWindow";
   import { slide } from "svelte/transition";
 
@@ -100,7 +101,7 @@
     <div class="game-time-estimate" role="status"><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedGameTime}</strong><span>Расчёт учитывает настройки раундов, медиа, показ ответов и таблицы результатов. Фактическое время зависит от темпа ведущего и участников.</span></div></div>
 
     <div class="btn-row btn-row--fill actions sticky-actions">
-      <button class="btn" onclick={openProjector}>🖥 Включить экран</button>
+      <button class="btn" onclick={openProjector}>🖥 Включить экран</button><ProjectorFullscreenButton />
 
       {#if gameState === GameState.Marked}
         <button class="btn" onclick={() => doHostAction(socketState, HostAction.Next)}>Далее</button>

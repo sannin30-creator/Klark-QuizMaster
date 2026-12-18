@@ -1,6 +1,7 @@
 <!-- v1.9: team game "Угадай мелодию" (without phones). The operator plays the melody and presses the button of the team that
      answered first, then says whether the answer is right. The projector window shows the game for the room. -->
 <script lang="ts">
+  import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { onDestroy, onMount } from "svelte";
   import { v4 } from "uuid";
   import Back from "$assets/icons/back.svg?component";
@@ -22,15 +23,17 @@
   import { moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
   import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, type VisualTheme } from "$lib/visualTheme";
   import { AUTO_TOUR_THEME, melodyTourThemes, tourThemeId } from "$lib/utils/melodyTourThemes";
-  import { saveMelodyHostScript } from "$lib/utils/melodyHostScript";
+  import { buildMelodyHostScript } from "$lib/utils/melodyHostScript";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
   import ConcertStartButton from "$components/ConcertStartButton.svelte";
   import ConcertOperatorPanel from "$components/ConcertOperatorPanel.svelte";
   import { closeConcertUrls, concertSetup, findConcertBreak, openConcertPayload, type ConcertPayload } from "$stores/concertStore";
+  import { pickQuizFolder, saveLocalFile } from "$lib/api/http";
+  import { startDownload } from "$lib/utils/file";
   import { imageStore } from "$stores/imageStore";
   import { mediaStore } from "$stores/mediaStore";
   import { confirmDialog, errorDialog } from "$stores/dialogStore.svelte.ts";
-  import { recordError } from "$stores/errorLogStore";
+  import { recordError, recordInfo } from "$stores/errorLogStore";
 
   const appState = stateContext.get();
   const MAX_TEAMS = 10;
@@ -110,10 +113,26 @@
     else if (data?.type === "concert-blocked") concertBlocked = true;
     else if (data?.type === "concert-playing") concertBlocked = false;
   }
-  function downloadScript() {
-    if (!packV2) return;
-    const names = phones ? namedPlayers.map((item) => item.name) : teams.map((team) => team.name.trim()).filter(Boolean);
-    saveMelodyHostScript(packV2, names, phones ? "Игра с телефонов" : "Командная игра", $concertSetup);
+  async function downloadScript() {
+    recordInfo("Сценарий: кнопка нажата", { hasPack: !!packV2, desktop: !!(window as any).__TAURI__?.core?.invoke });
+    if (!packV2) { errorDialog("Сценарий недоступен", "Сначала откройте пак игры."); return; }
+    try {
+      const names = phones ? namedPlayers.map((item) => item.name) : teams.map((team) => team.name.trim()).filter(Boolean);
+      const { fileName, blob } = buildMelodyHostScript(packV2, names, phones ? "Игра с телефонов" : "Командная игра", $concertSetup);
+      if ((window as any).__TAURI__?.core?.invoke) {
+        // В установленной программе скачивание через браузер не срабатывает: файл кладётся в выбранную папку.
+        const folder = await pickQuizFolder();
+        if (!folder) { recordInfo("Сценарий: папка не выбрана"); return; }
+        const path = await saveLocalFile(blob, folder, fileName);
+        recordInfo("Сценарий: сохранён", { path });
+        await confirmDialog("Сценарий сохранён", String(path));
+      } else {
+        startDownload(fileName, blob);
+      }
+    } catch (error) {
+      recordError("Сценарий: ошибка сохранения", error);
+      errorDialog("Не удалось сохранить сценарий", error instanceof Error ? error.message : "Неизвестная ошибка");
+    }
   }
   let autoNext = $state(false);
 
@@ -144,6 +163,8 @@
   let themeDirty = true;
   let audio: HTMLAudioElement | null = null;
   let audioUrl: string | null = null;
+  let videoUrl: string | null = null;
+  let lastVideoSync = 0;
   let coverUrl: string | null = null;
   let lastPhase: MelodyState["phase"] | null = null;
   let lastTick = performance.now();
@@ -297,7 +318,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -307,6 +328,11 @@
     const now = performance.now();
     const dt = (now - lastTick) / 1000;
     lastTick = now;
+    // the picture of a clip follows the sound of the operator window
+    if (audio && videoUrl && now - lastVideoSync > 300) {
+      lastVideoSync = now;
+      channel?.postMessage({ type: "melody-video-sync", time: audio.currentTime, playing: !audio.paused });
+    }
     if (!engine || !view) return;
     if (view.phase === "playing") {
       const before = view.phase;
@@ -371,6 +397,7 @@
   function stopAudio() {
     if (audio) { audio.pause(); audio.src = ""; audio = null; }
     if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+    videoUrl = null;
   }
 
   function prepareAudio(state: MelodyState) {
@@ -380,6 +407,7 @@
     const media = $mediaStore.find((item) => item.uuid === state.song?.audio);
     if (!media) { errorDialog("Нет аудиофайла", `Для мелодии «${state.song?.title ?? ""}» не найден аудиофайл.`); return; }
     audioUrl = URL.createObjectURL(media.blob);
+    if (media.kind === "video") videoUrl = audioUrl; // the same file: the operator plays its sound, the projector shows the picture
     audio = new Audio(audioUrl);
     audio.preload = "auto";
     audio.volume = gameVolume;
@@ -708,7 +736,7 @@
   <header class="mt-top">
     <button class="btn btn--icon" onclick={appState.setHome}><Back /><span>В главное меню</span></button>
     {#if view}
-      <button class="btn" onclick={openProjector}>🖥 Включить экран</button>
+      <button class="btn" onclick={openProjector}>🖥 Включить экран</button><ProjectorFullscreenButton />
       <button class="btn" onclick={stopGame}>⏹ Закончить игру</button>
     {/if}
   </header>

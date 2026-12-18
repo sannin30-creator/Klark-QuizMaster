@@ -40,6 +40,8 @@
   const appState = stateContext.get();
   const MAX_FILE_BYTES = 100 * 1024 * 1024;
   const AUDIO_ACCEPT = "audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac";
+  const VIDEO_ACCEPT = ",video/mp4,video/webm,.mp4,.m4v,.webm";
+  const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
   const MIDI_ACCEPT = ".mid,.midi,audio/midi,audio/x-midi";
   const SECTIONS: FieldSection[] = ["main", "answer", "extra"];
   const AUDIO_ADVICE = "Желательно mp3. Рекомендуемая длительность фрагмента 10-15 секунд. Фрагмент готовит автор игры в аудиоредакторе (обрезает и подгоняет громкость сам): программа файл не редактирует, а только помогает собрать из готовых фрагментов удобную игру.";
@@ -106,7 +108,15 @@
     try { return new TextDecoder("latin1").decode(await file.slice(0, 4).arrayBuffer()) === "MThd"; } catch { return false; }
   }
 
-  async function storeMedia(file: File, kind: "audio" | "midi"): Promise<StoredMedia | null> {
+  async function storeMedia(file: File, kind: "audio" | "midi", allowVideo = false): Promise<StoredMedia | null> {
+    const isVideo = allowVideo && kind === "audio" && (file.type.startsWith("video/") || /\.(mp4|m4v|webm)$/i.test(file.name));
+    if (isVideo) {
+      if (file.size > MAX_VIDEO_BYTES) { errorDialog("Видео слишком большое", `«${file.name}» больше ${MAX_VIDEO_BYTES / 1024 / 1024} МБ. Сожмите клип или возьмите отрывок.`); return null; }
+      const mime = file.type.startsWith("video/") ? file.type : guessMediaMime(file.name, "video");
+      const clip: StoredMedia = { uuid: v4(), name: file.name, size: file.size, mime, kind: "video", blob: new Blob([file], { type: mime }) };
+      mediaStore.update((store) => [...store, clip]);
+      return clip;
+    }
     if (file.size > MAX_FILE_BYTES) {
       errorDialog("Файл слишком большой", `«${file.name}» больше ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} МБ. Для игры достаточно короткого фрагмента песни.`);
       return null;
@@ -263,13 +273,14 @@
     const primary = primaryFile(round);
     if (!primary) return;
     const kind = primary.kind === "midi" ? "midi" : "audio";
-    const files = await acceptUploadMany(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT);
+    const allowVideo = round.mechanic === "classic" && primary.key === "audio";
+    const files = await acceptUploadMany(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT + (allowVideo ? VIDEO_ACCEPT : ""));
     if (!files || files.length === 0) return;
     let lastId: string | null = null;
     let added = 0;
     for (const file of Array.from(files)) {
       if (limitReached(added + 1)) break;
-      const media = await storeMedia(file, kind);
+      const media = await storeMedia(file, kind, allowVideo);
       if (!media) continue;
       const item = createItem(round.mechanic, group.items.length + added);
       item.fields[primary.key] = media.uuid;
@@ -334,9 +345,10 @@
       return;
     }
     const kind = def.kind === "midi" ? "midi" : "audio";
-    const file = await acceptUpload(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT);
+    const allowVideo = def.key === "audio" ? findItem($melodyPackV2, itemId)?.round.mechanic === "classic" : false;
+    const file = await acceptUpload(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT + (allowVideo ? VIDEO_ACCEPT : ""));
     if (!file) return;
-    const media = await storeMedia(file, kind);
+    const media = await storeMedia(file, kind, allowVideo);
     if (!media) return;
     stopPreview();
     setField(itemId, def.key, media.uuid);

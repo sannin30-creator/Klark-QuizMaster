@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { isTauriDesktop, moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
   import { PHONE_MAX_PLAYERS } from "$lib/constants";
   import { measureQuestionAudio } from "$lib/utils/audioDuration";
@@ -443,7 +444,7 @@
       <p class="hint">{status}</p>
       {#if loadedQuiz}<div class="game-time-estimate" role="status"><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedPhoneGameTime}</strong><span>Расчёт учитывает вопросы пака, их время на ответ и выбранные настройки показа результатов. Фактическое время может немного отличаться.</span></div></div>{/if}
       <div class="operator-action-bar" data-tour="phones-actions" aria-label="Основные действия ведущего">
-        <button class="btn" onclick={openWindowsDisplaySettings}>⚙ Настройки Windows</button><button class="btn operator-projector" onclick={openPhoneProjector}>🖥 Включить экран</button>
+        <button class="btn" onclick={openWindowsDisplaySettings}>⚙ Настройки Windows</button><button class="btn operator-projector" onclick={openPhoneProjector}>🖥 Включить экран</button><ProjectorFullscreenButton />
         <button class="btn" onclick={exportPhoneHostScript} disabled={!loadedQuiz}>📄 Сценарий для ведущего</button>
         <button class="btn start operator-start" onclick={startPhoneGame} disabled={loading}>{loading ? "⏳ Запуск…" : "▶ Запустить игру"}</button>
       </div>

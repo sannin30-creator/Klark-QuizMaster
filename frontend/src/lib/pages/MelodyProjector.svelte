@@ -24,6 +24,12 @@
     } catch { /* storage is not available */ }
     channel.onmessage = (event) => {
       if (event.data?.type === "operator-game-volume") gameVolume = Math.max(0, Math.min(1, Number(event.data.volume) || 0));
+      if (event.data?.type === "melody-video-sync" && clipEl) {
+        const { time, playing } = event.data as { time: number; playing: boolean };
+        if (Number.isFinite(time) && Math.abs(clipEl.currentTime - time) > 0.4) clipEl.currentTime = time;
+        if (playing && clipEl.paused) void clipEl.play().catch(() => {});
+        if (!playing && !clipEl.paused) clipEl.pause();
+      }
       if (event.data?.type === "state") {
         state = event.data.state as MelodyProjectorState;
         if ("theme" in event.data) theme = event.data.theme ? normalizeTheme(event.data.theme as VisualTheme) : null;
@@ -46,6 +52,8 @@
 
   const screenKind = $derived<ThemeScreenKind>(
     !state ? "game-intro"
+      : state.paused ? "pause"
+      : state.phase === "round_end" ? "results"
       : state.phase === "playing" || state.phase === "answering" ? "melody-play"
       : state.phase === "reveal" ? "melody-reveal"
       : state.phase === "finished" ? "final"
@@ -53,6 +61,18 @@
   );
   const themeKind = $derived(theme ? resolveThemeScreenKind(theme, screenKind) : screenKind);
   const screen = $derived(theme ? themeScreen(theme, themeKind) : null);
+  let clipEl: HTMLVideoElement | undefined = $state();
+  const clipOn = $derived(!!state?.videoUrl && (state.phase === "playing" || state.phase === "answering" || state.phase === "reveal"));
+  /** The caption of the clip: the hint or the answer. Without any text there is no caption at all. */
+  const clipLines = $derived.by((): string[] => {
+    if (!state) return [];
+    if (state.phase === "reveal") {
+      const lines = state.reveal ? [state.reveal.title, [state.reveal.artist, state.reveal.year].filter(Boolean).join(" · ")] : [];
+      if (state.result?.kind === "correct" && state.result.teamName) lines.push(`✅ Угадали: ${state.result.teamName} +${state.result.points}`);
+      return lines.filter(Boolean);
+    }
+    return [state.rounds?.promptBefore ?? "", state.maskedTitle, state.artistHint ? `Исполнитель: ${state.artistHint}` : "", state.textHint ? `Подсказка: ${state.textHint}` : ""].filter(Boolean);
+  });
   const remaining = $derived(state ? Math.max(0, Math.ceil(state.guessTime - state.elapsed)) : 0);
   const progress = $derived(state && state.guessTime > 0 ? Math.min(1, state.elapsed / state.guessTime) : 0);
   const ranking = $derived(state ? [...state.teams].sort((a, b) => b.score - a.score) : []);
@@ -76,6 +96,10 @@
       onplaying={() => channel?.postMessage({ type: "concert-playing" })} />
   {/if}
 
+  {#if state?.paused && clipOn}
+    <div class="pause-over"><p class="kicker">ИГРА ПРИОСТАНОВЛЕНА</p><h1>ПАУЗА</h1><p class="sub">Ожидайте продолжения игры</p></div>
+  {/if}
+
   <section class="stage">
     {#if !state}
       <p class="kicker">KLARK.QUIZMASTER</p>
@@ -92,7 +116,7 @@
       <p class="sub intro-text">{state.rounds.rulesText}</p>
       <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
     {:else if state.phase === "round_end" && state.rounds}
-      <p class="kicker">ИТОГИ ТУРА {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
+      <p class="kicker">ТУР ЗАВЕРШЁН · ИТОГИ ТУРА {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
       <h1>{state.rounds.roundName}</h1>
       <ol class="standings">
         {#each [...state.teams].sort((a, b) => b.score - a.score) as team, index}
@@ -134,6 +158,22 @@
       {#if state.phase === "ready" && state.rounds?.categoryName}<p class="sub">Цена вопроса: <b>{state.rounds.price}</b></p>{/if}
       {#if state.phase === "ready" && state.rounds?.mechanic === "notes_bet" && state.rounds.promptBefore}<p class="sub intro-text">{state.rounds.promptBefore}</p>{/if}
       <p class="sub">{state.phase === "lobby" ? "Приготовьтесь" : "Приготовьтесь слушать"}</p>
+    {:else if state.paused && !clipOn}
+      <p class="kicker">ИГРА ПРИОСТАНОВЛЕНА</p>
+      <h1 class="pause-title">ПАУЗА</h1>
+      <p class="sub">Ожидайте продолжения игры</p>
+    {:else if clipOn && state.videoUrl}
+      <div class="clip">
+        <video bind:this={clipEl} class="clip__video" src={state.videoUrl} muted playsinline preload="auto"><track kind="captions" /></video>
+        {#if state.phase !== "reveal"}
+          <div class="clip__chip">
+            {#if state.phase === "answering" && state.buzzedTeamName}🔔 {state.buzzedTeamName}{:else if state.paused}⏸ Пауза{:else}⏱ {remaining}{/if}
+          </div>
+        {/if}
+        {#if clipLines.length}
+          <div class="clip__caption">{#each clipLines as line, i}<p class:clip__main={i === 0}>{line}</p>{/each}</div>
+        {/if}
+      </div>
     {:else if state.phase === "playing" || state.phase === "answering"}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div>
@@ -201,6 +241,14 @@
   .projector.theme-active { isolation: isolate; background: var(--quiz-theme-background); background-image: var(--quiz-theme-background-image, none); background-size: var(--quiz-theme-background-fit, cover); background-position: center; background-repeat: no-repeat; color: var(--quiz-theme-text); }
   .theme-decorations { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
   .theme-decoration { position: absolute; object-fit: contain; }
+  .pause-over { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .4rem; background: rgba(0, 0, 0, .45); backdrop-filter: blur(8px); color: var(--quiz-theme-text, #fff); }
+  .pause-over h1, .pause-title { font-size: clamp(5rem, 14vw, 11rem); margin: .1em; }
+  .clip { position: fixed; inset: 0; z-index: 6; background: #000; }
+  .clip__video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .clip__chip { position: absolute; top: 2vh; right: 2vw; padding: .4rem .9rem; border-radius: 999px; background: rgba(0, 0, 0, .45); backdrop-filter: blur(10px); color: #fff; font-size: clamp(1.1rem, 2vw, 1.8rem); font-weight: 700; }
+  .clip__caption { position: absolute; left: 5vw; right: 5vw; bottom: 3vh; margin-inline: auto; width: max-content; max-width: 90vw; max-height: 40vh; overflow: auto; box-sizing: border-box; padding: clamp(.7rem, 1.4vw, 1.5rem); border: var(--quiz-video-overlay-border-width, 1px) solid color-mix(in srgb, var(--quiz-video-overlay-border, #fff) var(--quiz-video-overlay-border-opacity, 28%), transparent); border-radius: var(--quiz-video-overlay-radius, 18px); background: color-mix(in srgb, var(--quiz-video-overlay-bg, #000) var(--quiz-video-overlay-opacity, 38%), transparent); backdrop-filter: blur(var(--quiz-video-overlay-blur, 14px)); box-shadow: 0 1rem 32px rgba(0, 0, 0, .28); text-align: center; color: var(--quiz-video-overlay-text, #fff); }
+  .clip__caption p { margin: .15rem 0; font-size: clamp(1rem, 2vw, 1.8rem); line-height: 1.2; }
+  .clip__caption .clip__main { font-size: clamp(1.3rem, 3vw, 2.6rem); font-weight: 700; }
   .stage { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 2rem 4rem; text-align: center; min-height: 0; }
   h1 { margin: 0; font-size: clamp(2rem, 6vw, 5.5rem); line-height: 1.1; overflow-wrap: anywhere; font-family: var(--quiz-theme-font-title, inherit); }
   .kicker { margin: 0; letter-spacing: 0.2em; opacity: 0.75; font-size: clamp(0.9rem, 1.6vw, 1.5rem); font-family: var(--quiz-theme-font-meta, inherit); }

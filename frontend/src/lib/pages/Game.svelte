@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+  import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import {
     ServerEvent,
     type PlayerData,
@@ -696,9 +697,9 @@
     </details>
   {/if}
 </div>{/if}
-{#if gameData?.host && gameData?.config.phone_game_mode}<aside class="operator-participants-panel"><div class="operator-mobile-access"><div><h3>📱 Игра с телефонами</h3><p>Код для входа игроков</p><strong class="operator-game-token">{gameData?.token}</strong></div><button class="btn" onclick={openOperatorProjector}>🖥 Включить экран</button></div><div><h3>📱 Подключённые участники</h3><strong>{remotePlayerData.length}</strong></div>{#if remotePlayerData.length === 0}<p>Пока никто не подключился.</p>{:else}<div class="operator-participant-list">{#each remotePlayerData as player (player.id)}<div><span>{player.name}</span><b>{scores[player.id] ?? 0}</b></div>{/each}</div>{/if}</aside>{/if}
+{#if gameData?.host && gameData?.config.phone_game_mode}<aside class="operator-participants-panel"><div class="operator-mobile-access"><div><h3>📱 Игра с телефонами</h3><p>Код для входа игроков</p><strong class="operator-game-token">{gameData?.token}</strong></div><button class="btn" onclick={openOperatorProjector}>🖥 Включить экран</button><ProjectorFullscreenButton /></div><div><h3>📱 Подключённые участники</h3><strong>{remotePlayerData.length}</strong></div>{#if remotePlayerData.length === 0}<p>Пока никто не подключился.</p>{:else}<div class="operator-participant-list">{#each remotePlayerData as player (player.id)}<div><span>{player.name}</span><b>{scores[player.id] ?? 0}</b></div>{/each}</div>{/if}</aside>{/if}
 
-{#if gameData?.host && !gameData?.config.phone_game_mode}<button class="btn operator-screen-btn" onclick={openOperatorProjector} title="Если окно экрана проектора закрыто, оно откроется снова. Если уже открыто — просто выйдет на передний план.">🖥 Включить экран</button>{/if}
+{#if gameData?.host && !gameData?.config.phone_game_mode}<div class="operator-screen-btn"><button class="btn" onclick={openOperatorProjector} title="Если окно экрана проектора закрыто, оно откроется снова. Если уже открыто — просто выйдет на передний план.">🖥 Включить экран</button><ProjectorFullscreenButton /></div>{/if}
 
 {#if gameData?.host && gameState === GameState.AwaitingAnswers && question}
   <aside class="operator-panel">
@@ -788,5 +789,5 @@
   .host-next-hint{opacity:.75;line-height:1.5;max-width:42rem;margin:0 auto 1.5rem}
   .host-next-button{width:100%;padding:1rem;font-size:1.1rem}.host-next-correct-answer{display:flex;flex-direction:column;gap:.4rem;margin:0 auto 1rem;padding:1rem;max-width:42rem;border:1px solid var(--primary);border-radius:.75rem;background:color-mix(in srgb,var(--primary) 10%,var(--surface));text-align:left}.host-next-correct-answer span{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;opacity:.75}.host-next-correct-answer strong{font-size:clamp(1.2rem,2.5vw,2rem)}.host-next-correct-answer p{margin:.2rem 0 0;white-space:pre-line}
   .host-next-card .secondary{margin-top:.75rem;width:100%}
-  .operator-screen-btn { position: fixed; right: 1rem; bottom: 1rem; z-index: 40; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+  .operator-screen-btn {display:flex;gap:.5rem; position: fixed; right: 1rem; bottom: 1rem; z-index: 40; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 </style>
