@@ -13,7 +13,8 @@
     "allow-close-projector-window",
     "allow-open-print-window",
     "allow-set-projector-fullscreen",
-    "allow-move-projector-to-secondary-monitor"
+    "allow-move-projector-to-secondary-monitor",
+    "allow-install-update"
   ],
   "remote": {
     "urls": [

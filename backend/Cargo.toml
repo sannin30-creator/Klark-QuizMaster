@@ -1,6 +1,6 @@
 [package]
 name = "quizler"
-version = "1.14.8"
+version = "1.14.9"
 edition = "2024"
 description = "Offline quiz game"
 license = "MIT"

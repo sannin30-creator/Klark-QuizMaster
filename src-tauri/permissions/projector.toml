@@ -22,3 +22,8 @@ commands.allow = ["set_projector_fullscreen"]
 identifier = "allow-move-projector-to-secondary-monitor"
 description = "Allows the operator to move the projector to a secondary monitor and maximize it."
 commands.allow = ["move_projector_to_secondary_monitor"]
+
+[[permission]]
+identifier = "allow-install-update"
+description = "Allows the application to download the installer of a new version from GitHub and start it."
+commands.allow = ["install_update"]

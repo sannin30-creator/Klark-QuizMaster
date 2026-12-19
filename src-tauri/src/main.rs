@@ -80,6 +80,54 @@ async fn open_print_window(app: tauri::AppHandle, html: String) -> Result<(), St
     Ok(())
 }
 
+// Updates: the installer of the new version is downloaded from GitHub Releases and started, the program closes itself.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use tauri::Emitter;
+    let lower = url.to_lowercase();
+    // Only an installer from a GitHub release is accepted, whatever the page asks for.
+    if !url.starts_with("https://github.com/") || !url.contains("/releases/download/") || !lower.ends_with(".exe") {
+        return Err("Адрес установщика не похож на файл релиза GitHub.".to_string());
+    }
+    let name: String = url.rsplit('/').next().unwrap_or("update.exe").chars().filter(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '-' | '_')).collect();
+    let dir = std::env::temp_dir().join("Klark.QuizMaster-update");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку для обновления: {e}"))?;
+    let path = dir.join(if name.is_empty() { "update.exe".to_string() } else { name });
+    let target = path.clone();
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let response = ureq::get(&url).call().map_err(|e| format!("Не удалось скачать обновление: {e}"))?;
+        let total: u64 = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let mut reader = response.into_reader();
+        let mut file = std::fs::File::create(&target).map_err(|e| format!("Не удалось сохранить файл обновления: {e}"))?;
+        let mut buffer = [0u8; 64 * 1024];
+        let (mut done, mut reported) = (0u64, 0u64);
+        loop {
+            let read = reader.read(&mut buffer).map_err(|e| format!("Загрузка прервалась: {e}"))?;
+            if read == 0 { break; }
+            file.write_all(&buffer[..read]).map_err(|e| format!("Не удалось записать файл обновления: {e}"))?;
+            done += read as u64;
+            if done - reported >= 512 * 1024 {
+                reported = done;
+                let _ = handle.emit("update-progress", serde_json::json!({ "done": done, "total": total }));
+            }
+        }
+        file.flush().map_err(|e| format!("Не удалось записать файл обновления: {e}"))?;
+        let _ = handle.emit("update-progress", serde_json::json!({ "done": done, "total": total }));
+        if done < 1024 * 1024 || (total > 0 && done != total) { return Err("Файл обновления скачался не полностью. Попробуйте ещё раз.".to_string()); }
+        Ok(())
+    }).await.map_err(|e| format!("Ошибка загрузки: {e}"))??;
+    // The game server must not hold the files that the installer replaces.
+    if let Some(backend) = app.try_state::<Backend>() {
+        if let Ok(mut guard) = backend.0.lock() { if let Some(mut child) = guard.take() { let _ = child.kill(); } }
+    }
+    Command::new(&path).args(["/P", "/R"]).spawn().map_err(|e| format!("Не удалось запустить установщик: {e}"))?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command]
 fn set_projector_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
     let window = app.get_webview_window("team-projector")
@@ -146,7 +194,7 @@ fn wait_for_server(url: &str) -> bool {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![open_projector_window, close_projector_window, open_print_window, set_projector_fullscreen, move_projector_to_secondary_monitor])
+        .invoke_handler(tauri::generate_handler![install_update, open_projector_window, close_projector_window, open_print_window, set_projector_fullscreen, move_projector_to_secondary_monitor])
         .setup(|app| {
             let resource_dir = app.path().resource_dir()?;
             let backend_path = resource_dir.join("binaries").join("quizler.exe");
