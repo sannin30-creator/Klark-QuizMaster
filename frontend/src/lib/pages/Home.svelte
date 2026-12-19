@@ -12,6 +12,7 @@
   import { shutdownQuizMaster } from "$lib/api/http";
   import { confirmDialog } from "$stores/dialogStore.svelte.ts";
   import { APP_VERSION } from "$lib/constants";
+  import UpdateButton from "$lib/components/UpdateButton.svelte";
   import ResourceAuthModal from "$components/editor/ResourceAuthModal.svelte";
   import { isDeveloperSecret } from "$lib/resourceAuth";
 
@@ -68,6 +69,7 @@
     <div class="home-tools">
       <button class="btn btn--icon" onclick={appState.setAnalytics}>📊 Аналитика</button>
       <button class="btn btn--icon" onclick={saveErrorLog}>🛠 Сохранить журнал ошибок</button>
+      <UpdateButton />
       <button class="btn btn--icon" onclick={exitProgram}>⏻ Выйти из программы</button>
     </div>
     <section class="diagnostic-summary" aria-label="Объяснения ошибок">

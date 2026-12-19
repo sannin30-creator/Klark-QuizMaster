@@ -6,7 +6,7 @@ const ms = {
 // Program version. The same number is written into every exported game (.quizler) and visual pack (.klarkpack) as
 // "created with" and "minimum program version", and is compared with the number found in a file being opened.
 // Change it together with package.json / frontend/package.json / src-tauri/tauri.conf.json / src-tauri/Cargo.toml.
-export const APP_VERSION = "1.14.8";
+export const APP_VERSION = "1.14.9";
 
 export const TOKEN_LENGTH: number = 5;
 export const MIN_PLAYER_NAME_LENGTH: number = 1;
@@ -55,3 +55,6 @@ export const MELODY_MIN_GUESS_TIME: number = 10;
 export const MELODY_MAX_GUESS_TIME: number = 120;
 export const MELODY_DEFAULT_GUESS_TIME: number = 30;
 export const MELODY_DEFAULT_REVEAL_TIME: number = 10;
+
+/** GitHub repository with the releases of the program, as "owner/name". The button "Проверить обновление" looks there. */
+export const UPDATE_REPO = "";
