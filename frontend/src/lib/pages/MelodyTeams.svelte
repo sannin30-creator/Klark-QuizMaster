@@ -21,7 +21,7 @@
   import { readMelodyArchive, toLegacyPack, type MelodyPackV2 } from "$lib/utils/melodyPackV2";
   import { MELODY_CHANNEL, buildProjectorState } from "$lib/utils/melodyProjector";
   import { moveToSecondScreen, openOrFocusProjector } from "$lib/utils/projectorWindow";
-  import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, type VisualTheme } from "$lib/visualTheme";
+  import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, themeTitle, type VisualTheme } from "$lib/visualTheme";
   import { AUTO_TOUR_THEME, melodyTourThemes, tourThemeId } from "$lib/utils/melodyTourThemes";
   import { buildMelodyHostScript } from "$lib/utils/melodyHostScript";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
@@ -58,7 +58,9 @@
   // ---- setup -------------------------------------------------------------------------------------------------------
   let pack = $state<MelodyPack | null>(null);
   let teams = $state<{ id: string; name: string }[]>([{ id: v4(), name: "Команда 1" }, { id: v4(), name: "Команда 2" }]);
-  const themes: VisualTheme[] = [...builtInThemes(), ...melodyTourThemes(), ...readSavedThemes()];
+  // the old base themes are not offered any more, but a pack that already uses one still finds it
+  const themes: VisualTheme[] = [...melodyTourThemes(), ...readSavedThemes()];
+  const knownThemes: VisualTheme[] = [...builtInThemes(), ...themes];
   let themeId = $state(AUTO_TOUR_THEME);
 
   // ---- режим концерта и сценарий -----------------------------------------------------------------------------------
@@ -143,6 +145,7 @@
   let useRounds = $state(false);
   let introImageUrl: string | null = null;
   let revealImageUrl: string | null = null;
+  let questionImageUrl: string | null = null;
   let bgAudio: HTMLAudioElement | null = null;
   let bgUrl: string | null = null;
   let bgKey = "";
@@ -267,7 +270,7 @@
     const problem = setupProblem();
     if (problem || !pack) { errorDialog("Нельзя начать игру", problem ?? ""); return; }
     try {
-      const chosen = themes.find((theme) => theme.id === themeId) ?? null;
+      const chosen = knownThemes.find((theme) => theme.id === themeId) ?? null;
       projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null;
       appliedThemeId = themeId;
       themeDirty = true;
@@ -318,7 +321,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -411,6 +414,15 @@
     audio = new Audio(audioUrl);
     audio.preload = "auto";
     audio.volume = gameVolume;
+    if (state.extra?.fullSong) {
+      // "play to the end": the time of the question is the length of the recording
+      const current = audio;
+      current.addEventListener("loadedmetadata", () => {
+        if (audio !== current || !(engine instanceof MelodyRoundsEngine)) return;
+        engine.setGuessTime(current.duration);
+        refresh();
+      });
+    }
   }
 
   function syncAudio(state: MelodyState) {
@@ -426,7 +438,7 @@
     }
     if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
     // the answer has its own music (another fragment of the song, the whole song): it replaces the melody of the question
-    if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio); return; }
+    if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
     if (!audio) return;
     if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
     const shouldPlay = (state.phase === "playing" && !state.paused) || (state.phase === "reveal" && lastPhase !== "reveal");
@@ -463,13 +475,19 @@
     audio.loop = true;
   }
 
-  function playRevealAudio(uuid: string) {
+  function playRevealAudio(uuid: string, start = 0, clip = 0) {
     stopAudio();
     const media = $mediaStore.find((item) => item.uuid === uuid);
     if (!media) return;
     audioUrl = URL.createObjectURL(media.blob);
     audio = new Audio(audioUrl);
     audio.volume = gameVolume;
+    if (start > 0) audio.currentTime = start;
+    if (clip > 0) {
+      const current = audio;
+      const stopAt = start + clip;
+      current.addEventListener("timeupdate", () => { if (current.currentTime >= stopAt) current.pause(); });
+    }
     audio.play().catch(() => { /* the operator can start the sound by hand */ });
   }
 
@@ -506,6 +524,7 @@
   function releaseRoundImages() {
     if (introImageUrl) { URL.revokeObjectURL(introImageUrl); introImageUrl = null; }
     if (revealImageUrl) { URL.revokeObjectURL(revealImageUrl); revealImageUrl = null; }
+    if (questionImageUrl) { URL.revokeObjectURL(questionImageUrl); questionImageUrl = null; }
   }
 
   function prepareRoundImages(state: MelodyState) {
@@ -513,6 +532,10 @@
     if (state.phase === "intro" && lastPhase !== "intro") {
       if (introImageUrl) URL.revokeObjectURL(introImageUrl);
       introImageUrl = imageUrlOf(state.extra.introImage);
+    }
+    if (state.phase === "ready" && lastPhase !== "ready") {
+      if (questionImageUrl) URL.revokeObjectURL(questionImageUrl);
+      questionImageUrl = imageUrlOf(state.extra.questionImage);
     }
     if (state.phase === "reveal" && lastPhase !== "reveal") {
       if (revealImageUrl) URL.revokeObjectURL(revealImageUrl);
@@ -552,9 +575,14 @@
         return;
       }
     }
-    if (!pianoContext) pianoContext = new AudioContext();
-    try { await pianoContext.resume(); } catch { /* the sound starts after the next click */ }
-    piano = playPiano(pianoContext, notes, count, gameVolume);
+    try {
+      if (!pianoContext || pianoContext.state === "closed") pianoContext = new AudioContext();
+      try { await pianoContext.resume(); } catch { /* the sound starts after the next click */ }
+      piano = playPiano(pianoContext, notes, Math.max(1, Math.floor(count) || 1), gameVolume);
+    } catch (error) {
+      recordError("Ноты: пианино не сыграло", error);
+      errorDialog("Ноты не сыграли", error instanceof Error ? error.message : "Не удалось воспроизвести ноты.");
+    }
   }
 
   /** Plays the notes of the attempt when it begins (or when the operator asks to repeat them), stops the piano on any other screen. */
@@ -593,7 +621,7 @@
     const wanted = state.extra?.themeId || (themeId === AUTO_TOUR_THEME ? tourThemeId(state.extra?.mechanic) : themeId);
     if (wanted === appliedThemeId) return;
     appliedThemeId = wanted;
-    const chosen = themes.find((theme) => theme.id === wanted) ?? null;
+    const chosen = knownThemes.find((theme) => theme.id === wanted) ?? null;
     try { projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null; } catch { projectorTheme = null; }
     themeDirty = true;
     broadcast();
@@ -795,7 +823,7 @@
         <select class="input" bind:value={themeId}>
           <option value={AUTO_TOUR_THEME}>Своё оформление для каждого тура</option>
           <option value="">Без темы (стандартный вид)</option>
-          {#each themes as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+          {#each themes as theme (theme.id)}<option value={theme.id}>{themeTitle(theme)}</option>{/each}
         </select>
       </label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>

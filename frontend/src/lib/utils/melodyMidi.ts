@@ -43,7 +43,17 @@ class Reader {
 }
 
 /** All the notes of the best part of the file, in the order they sound. */
-export function parseMidi(bytes: Uint8Array): MidiNote[] {
+/** Where the MIDI data begins: usually 0, but RIFF (.rmi) files and some downloads have a header in front of "MThd". */
+export function midiOffset(bytes: Uint8Array): number {
+  const limit = Math.min(bytes.length - 4, 64);
+  for (let i = 0; i <= limit; i++) if (bytes[i] === 0x4d && bytes[i + 1] === 0x54 && bytes[i + 2] === 0x68 && bytes[i + 3] === 0x64) return i;
+  return -1;
+}
+
+export function parseMidi(input: Uint8Array): MidiNote[] {
+  const offset = midiOffset(input);
+  if (offset < 0) throw new Error("Это не MIDI-файл.");
+  const bytes = offset ? input.subarray(offset) : input;
   const reader = new Reader(bytes);
   if (reader.text(4) !== "MThd") throw new Error("Это не MIDI-файл.");
   const headerLength = reader.u32();
@@ -55,6 +65,7 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
 
   const tempos: { tick: number; micros: number }[] = [];
   const parts = new Map<string, RawNote[]>();
+  const drumParts = new Map<string, RawNote[]>();
 
   for (let t = 0; t < trackCount && !reader.done; t++) {
     const chunk = reader.text(4);
@@ -64,6 +75,7 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
     let tick = 0;
     let running = 0;
     const open = new Map<string, RawNote>();
+    try {
     while (reader.pos < end) {
       tick += reader.vlq();
       let status = reader.u8();
@@ -76,12 +88,13 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
         continue;
       }
       if (status === 0xf0 || status === 0xf7) { reader.skip(reader.vlq()); continue; }
+      if (status >= 0xf1) { reader.skip(status === 0xf2 ? 2 : status === 0xf1 || status === 0xf3 ? 1 : 0); continue; }
       running = status;
       const kind = status & 0xf0;
       const channel = status & 0x0f;
       const first = reader.u8();
       const second = kind === 0xc0 || kind === 0xd0 ? 0 : reader.u8();
-      if (channel === 9) continue; // drums
+      const target = channel === 9 ? drumParts : parts; // the drums are used only if there is nothing else
       const key = `${t}:${channel}:${first}`;
       if (kind === 0x90 && second > 0) {
         const previous = open.get(key);
@@ -89,12 +102,16 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
         const note: RawNote = { tick, endTick: tick, pitch: first, velocity: second };
         open.set(key, note);
         const part = `${t}:${channel}`;
-        if (!parts.has(part)) parts.set(part, []);
-        parts.get(part)!.push(note);
+        if (!target.has(part)) target.set(part, []);
+        target.get(part)!.push(note);
       } else if (kind === 0x80 || (kind === 0x90 && second === 0)) {
         const note = open.get(key);
         if (note) { note.endTick = tick; open.delete(key); }
       }
+    }
+    } catch (error) {
+      // a damaged or cut off track: the notes read so far are kept
+      if (parts.size === 0 && drumParts.size === 0 && t === trackCount - 1) throw error;
     }
     reader.pos = end;
     for (const note of open.values()) if (note.endTick <= note.tick) note.endTick = tick;
@@ -122,7 +139,7 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
   };
 
   let best: RawNote[] = [];
-  for (const list of parts.values()) if (list.length > best.length) best = list;
+  for (const list of (parts.size ? parts : drumParts).values()) if (list.length > best.length) best = list;
   if (best.length === 0) throw new Error("В MIDI-файле нет нот.");
 
   // a chord is reduced to its highest note
@@ -136,5 +153,6 @@ export function parseMidi(bytes: Uint8Array): MidiNote[] {
     .map((note) => {
       const time = toSeconds(note.tick);
       return { time, duration: Math.max(0.08, toSeconds(Math.max(note.endTick, note.tick)) - time), pitch: note.pitch, velocity: note.velocity };
-    });
+    })
+    .filter((note) => Number.isFinite(note.time) && Number.isFinite(note.duration));
 }

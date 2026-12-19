@@ -142,6 +142,8 @@ export function textShadowCss(value?: Partial<ThemeTextShadow> | null): string {
 
 export interface VisualTheme {
   resource_meta?: ResourceMeta | null;
+  /** The theme was made for the music game: its name is shown with a note */
+  game?: "melody";
   id: string;
   name: string;
   description: string;
@@ -725,3 +727,6 @@ export function themeFontFamilyForRole(theme: VisualTheme | null | undefined, ro
   const font = roles && Object.prototype.hasOwnProperty.call(roles, role) ? (roles[role] ?? null) : (normalized?.font ?? null);
   return font?.dataUrl ? `"klark-theme-font-${font.id}"` : "inherit";
 }
+
+/** The name of a theme for lists; the themes of the music game have a note before the name. */
+export const themeTitle = (theme: { name: string; game?: string }): string => (theme.game === "melody" && !theme.name.trim().startsWith("🎵") ? `🎵 ${theme.name}` : theme.name);

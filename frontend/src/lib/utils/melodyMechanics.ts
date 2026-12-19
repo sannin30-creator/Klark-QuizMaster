@@ -20,6 +20,8 @@ export interface FieldDef {
   maxLength?: number;
   /** The value of a new question (number/bool/text); media and images start empty. */
   def?: string | number | boolean;
+  /** The field is shown only while another yes/no field of the question has this value. */
+  showIf?: { key: string; value: boolean };
 }
 
 export interface MechanicDef {
@@ -55,7 +57,16 @@ function songTitle(fields: Record<string, FieldValue>): string {
 
 const comment: FieldDef = { key: "comment", label: "Заметка для ведущего", kind: "textarea", section: "extra", maxLength: 1500, help: "Краткая информация о песне. Её увидит только ведущий, игроки нет." };
 const revealTime: FieldDef = { key: "reveal_time", label: "Сколько секунд показывать правильный ответ", kind: "number", section: "answer", min: 3, max: 60, def: 10 };
-const startSeconds: FieldDef = { key: "start_seconds", label: "С какой секунды начинать мелодию", kind: "number", section: "main", min: 0, max: 600, def: 0 };
+const NOT_FULL = { showIf: { key: "full_song", value: false } } as const;
+const fullSong: FieldDef = { key: "full_song", label: "Играть мелодию целиком", kind: "bool", section: "main", def: false, help: "Включите, если фрагмент уже подготовлен и обрезан. Выключите, чтобы задать, с какой секунды и сколько секунд играть." };
+const clipField = (label: string, def = 20, min = 3): FieldDef => ({ key: "clip_seconds", label, kind: "number", section: "main", min, max: 120, def, ...NOT_FULL });
+const startField: FieldDef = { key: "start_seconds", label: "С какой секунды начинать мелодию", kind: "number", section: "main", min: 0, max: 600, def: 0, ...NOT_FULL };
+/** The same choice for the music of the correct answer. */
+const answerPlay: FieldDef[] = [
+  { key: "answer_full", label: "Играть музыку ответа целиком", kind: "bool", section: "answer", def: true },
+  { key: "answer_start", label: "С какой секунды начинать музыку ответа", kind: "number", section: "answer", min: 0, max: 600, def: 0, showIf: { key: "answer_full", value: false } },
+  { key: "answer_clip", label: "Сколько секунд играть музыку ответа (0 = до конца)", kind: "number", section: "answer", min: 0, max: 600, def: 0, showIf: { key: "answer_full", value: false } }
+];
 const points = (def = 100): FieldDef => ({ key: "points", label: "Баллы за правильный ответ", kind: "number", min: 1, max: 10000, def, section: "main" });
 const answerTime: FieldDef = { key: "answer_time", label: "Время на ответ, секунд", kind: "number", min: 3, max: 120, def: 15, section: "main" };
 
@@ -76,12 +87,17 @@ export const MECHANICS: MechanicDef[] = [
     ],
     itemFields: [
       { key: "audio", label: "Мелодия", kind: "audio", section: "main", required: true },
+      { key: "image", label: "Картинка к вопросу", kind: "image", section: "main" },
       { key: "price", label: "Цена вопроса (баллы)", kind: "number", section: "main", required: true, min: 1, max: 10000, def: 100 },
-      { key: "clip_seconds", label: "Сколько секунд звучит мелодия", kind: "number", section: "main", min: 3, max: 120, def: 20 },
-      startSeconds,
+      fullSong,
+      clipField("Сколько секунд звучит мелодия"),
+      startField,
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "answer_title", label: "Название песни", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "lyrics", label: "Несколько строк текста для подпевания", kind: "textarea", section: "answer", maxLength: 600, help: "Ведущий и игроки смогут напеть мелодию по этим строкам." },
+      { key: "answer_image", label: "Картинка к правильному ответу", kind: "image", section: "answer" },
+      { key: "answer_audio", label: "Музыка к правильному ответу", kind: "audio", section: "answer", help: "Необязательно: сыграет при показе ответа, например полная версия песни." },
+      ...answerPlay,
       revealTime,
       comment
     ],
@@ -102,9 +118,11 @@ export const MECHANICS: MechanicDef[] = [
       { key: "text", label: "Текст песни с пропуском", kind: "textarea", section: "main", required: true, maxLength: 500, placeholder: "Ой, мороз, мороз, не морозь ___", help: "На месте пропущенного слова поставьте три подчёркивания: ___" },
       { key: "answer_word", label: "Пропущенное слово", kind: "text", section: "main", required: true, maxLength: 60 },
       { key: "show_blanks", label: "Показывать прочерки по числу букв (как в «Поле чудес»)", kind: "bool", section: "main", def: true },
-      { key: "image", label: "Картинка к вопросу", kind: "image", section: "main" },
+      { key: "full_song", label: "Играть песню до конца (время на вопрос = длина песни)", kind: "bool", section: "main", def: false },
       { key: "full_text", label: "Правильный текст целиком", kind: "textarea", section: "answer", maxLength: 800 },
+      { key: "answer_image", label: "Картинка к правильному ответу", kind: "image", section: "answer" },
       { key: "full_audio", label: "Полная версия мелодии для показа ответа", kind: "audio", section: "answer" },
+      ...answerPlay,
       { key: "blink_reveal", label: "Слово появляется мигая через 3 секунды, потом загорается целиком", kind: "bool", section: "answer", def: true },
       revealTime,
       comment
@@ -129,7 +147,8 @@ export const MECHANICS: MechanicDef[] = [
       { key: "audio", label: "Мелодия", kind: "audio", section: "main", required: true },
       { key: "answer_title", label: "Название песни", kind: "text", section: "main", required: true, maxLength: 100 },
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "main", maxLength: 100 },
-      startSeconds,
+      fullSong,
+      startField,
       { key: "extra_answers", label: "Другие принимаемые ответы (через «;»)", kind: "text", section: "extra", maxLength: 300 },
       comment
     ],
@@ -145,14 +164,16 @@ export const MECHANICS: MechanicDef[] = [
     itemLabelPlural: "Мелодии",
     roundFields: [points(), answerTime],
     itemFields: [
-      { key: "audio", label: "Мелодия", kind: "audio", section: "main", required: true },
+      { key: "audio", label: "Мелодия или видеоклип", kind: "audio", section: "main", required: true, help: "Можно загрузить MP4 или WebM: на втором экране пойдёт клип, а внизу появится подсказка, если она есть." },
       { key: "hint_text", label: "Подсказка на экране", kind: "text", section: "main", maxLength: 150, help: "Например, название песни или краткая информация о ней." },
-      { key: "clip_seconds", label: "Сколько секунд звучит мелодия (0 = до конца)", kind: "number", section: "main", min: 0, max: 120, def: 20 },
-      startSeconds,
+      fullSong,
+      clipField("Сколько секунд звучит мелодия (0 = до конца)", 20, 0),
+      startField,
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "answer_title", label: "Название песни", kind: "text", section: "answer", maxLength: 100 },
       { key: "answer_image", label: "Изображение исполнителя", kind: "image", section: "answer" },
       { key: "answer_audio", label: "Другой фрагмент песни для показа ответа", kind: "audio", section: "answer" },
+      ...answerPlay,
       revealTime,
       comment
     ],
@@ -178,6 +199,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_title", label: "Название песни", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "answer_audio", label: "Оригинал песни (mp3) для показа ответа", kind: "audio", section: "answer" },
+      ...answerPlay,
       { key: "answer_image", label: "Изображение для показа ответа", kind: "image", section: "answer" },
       revealTime,
       comment
@@ -200,6 +222,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", maxLength: 100 },
       { key: "answer_image", label: "Изображение для показа ответа", kind: "image", section: "answer" },
       { key: "answer_audio", label: "Другая версия для показа ответа", kind: "audio", section: "answer", help: "Необязательно. Если не задана, после ответа сыграет тот же фрагмент, но в нормальном направлении." },
+      ...answerPlay,
       revealTime,
       comment
     ],
@@ -232,8 +255,9 @@ export const MECHANICS: MechanicDef[] = [
       { key: "year", label: "Год", kind: "text", section: "extra", maxLength: 20 },
       { key: "hint_text", label: "Подсказка", kind: "text", section: "extra", maxLength: 150 },
       { key: "extra_answers", label: "Другие принимаемые ответы (через «;»)", kind: "text", section: "extra", maxLength: 300 },
-      { key: "clip_seconds", label: "Сколько секунд звучит (0 = весь тур)", kind: "number", min: 0, max: 120, def: 0, section: "extra" },
-      startSeconds,
+      { ...fullSong, section: "extra" },
+      { ...clipField("Сколько секунд звучит (0 = весь тур)", 0, 0), section: "extra" },
+      { ...startField, section: "extra" },
       { key: "cover", label: "Обложка", kind: "image", section: "extra" }
     ],
     itemTitle: (fields) => songTitle(fields)

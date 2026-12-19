@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { get } from "svelte/store";
   import { gameKind } from "$stores/gameKind";
   import GuideDialog from "$lib/components/GuideDialog.svelte";
   import { melodyThemeGuide, themeGuide } from "$lib/guides";
   let themeGuideVisible = $state(false);
   import { onMount, onDestroy } from "svelte";
+  import { recordInfo } from "$stores/errorLogStore";
   import Back from "$assets/icons/back.svg?component";
   import stateContext from "$lib/context/state";
   import { TEXT_SHADOW_PRESETS, normalizeTextShadow, textShadowCss, type ThemeTextShadow, builtInThemes, cloneTheme, createThemeId, installThemeFont, normalizeTheme, DEFAULT_VIDEO_OVERLAY_STYLE, readSavedFonts, readSavedThemes, readFavoriteThemes, hydrateThemeAssets, hydrateThemeAssetsList, prepareThemeForGame, themeCss, writeSavedFonts, writeSavedThemesWithAssets, writeFavoriteThemesWithAssets, defaultSystemLayers, type ThemeDecoration, type ThemeFont, type ThemeFontRole, type VisualTheme, type ThemeScreenKind, type ThemeScreen, type ThemeLayer, type ThemeAnimatableProperty, type ThemeEasing, type ThemeKeyframe } from "$lib/visualTheme";
+  import { themeTitle } from "$lib/visualTheme";
   import { melodyTourThemes } from "$lib/utils/melodyTourThemes";
   import { acceptUpload } from "$lib/utils/file";
   import { startDownload } from "$lib/utils/file";
@@ -24,7 +27,7 @@
   import { bumpOwnedResource, createResourceMeta, isProtectedForeign, verifySecondName, rememberOwnedResource, type ResourceMeta } from "$lib/resourceAuth";
 
   const app = stateContext.get();
-  const builtins = [...builtInThemes(), ...melodyTourThemes()];
+  const builtins = get(gameKind) === "melody" ? melodyTourThemes() : builtInThemes();
   const fontRoles: { id: ThemeFontRole; label: string }[] = [
     { id: "title", label: "Заголовки" },
     { id: "question", label: "Вопросы" },
@@ -248,6 +251,13 @@
     applyGameVolume(Number(event.newValue));
   }
   onMount(() => {
+    // A record of the real arrangement of the panels: if they ever jump, the error log shows why.
+    const probe = setTimeout(() => {
+      const box = (selector: string) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r ? `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` : "нет"; };
+      const layout = document.querySelector(".layout");
+      recordInfo("Визуал: раскладка панелей", { window: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio, columns: layout ? getComputedStyle(layout).gridTemplateColumns : "", library: box(".library"), workspace: box(".workspace") });
+    }, 800);
+    onDestroy(() => clearTimeout(probe));
     // Сетка, привязка и направляющие выключены при каждом открытии редактора.
     gridEnabled = false; snapEnabled = false; guidesEnabled = false;
     void hydrateThemeAssetsList(readSavedThemes()).then((items) => { saved = items; }).catch((error) => console.warn("Не удалось восстановить фоновые ресурсы визуальных тем", error));
@@ -575,7 +585,7 @@
 
   function newTheme() {
     objectChangesSavedAt = null;
-    editing = normalizeTheme({ ...builtins[0], id: createThemeId(), name: "Моя тема", description: "", background: "linear-gradient(135deg,#202020,#503080)", accent: "#b76cff", font: null, fonts: {}, decorations: [] });
+    editing = normalizeTheme({ ...builtins[0], id: createThemeId(), name: "Моя тема", game: get(gameKind) === "melody" ? "melody" : undefined, description: "", background: "linear-gradient(135deg,#202020,#503080)", accent: "#b76cff", font: null, fonts: {}, decorations: [] });
     customMode = true;
     selectedId = editing.id;
     selectedDecorationId = null;
@@ -1230,13 +1240,13 @@
         </div>
       {:else}
       <h2>Базовые темы <HelpTooltip id="visuals-builtins" text="Это встроенные темы Klark.QuizMaster. Они всегда поставляются вместе с программой и не редактируются обычным пользователем." /></h2>
-      <div class="cards">{#each builtins as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{theme.name}</b><small>{theme.description}</small></button>{/each}</div>
+      <div class="cards">{#each builtins as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{themeTitle(theme)}</b><small>{theme.description}</small></button>{/each}</div>
       <h2>Избранное <HelpTooltip id="visuals-favorites" text="Здесь находятся понравившиеся авторские темы. Их можно использовать в играх, но редактировать можно только после подтверждения второго имени автора." /></h2>
       {#if favorites.length === 0}<p class="empty">Пока нет тем в избранном.</p>{/if}
-      <div class="cards">{#each favorites as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{theme.name}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · v${theme.resource_meta.version}` : theme.description}</small></button>{/each}</div>
+      <div class="cards">{#each favorites as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{themeTitle(theme)}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · v${theme.resource_meta.version}` : theme.description}</small></button>{/each}</div>
       <h2>Мои темы <HelpTooltip id="visuals-mythemes" text="Здесь находятся темы, которые вы создали или права на редактирование которых подтвердили вторым именем автора." /></h2>
       {#if saved.length === 0}<p class="empty">Пока нет собственных тем.</p>{/if}
-      <div class="cards">{#each saved as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{theme.name}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · v${theme.resource_meta.version}` : theme.description}</small></button>{/each}</div>
+      <div class="cards">{#each saved as theme}<button class:selected={selectedId === theme.id} class="theme-card" onclick={() => selectTheme(theme)}><span class="swatch" style={`background:${theme.background}`}></span><b>{themeTitle(theme)}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · v${theme.resource_meta.version}` : theme.description}</small></button>{/each}</div>
       {/if}
     </aside>
     <div class="panel-resizer panel-resizer-library" role="separator" aria-label="Изменить ширину левой панели" title="Перетащите, чтобы изменить ширину панели" onpointerdown={(event) => beginPanelResize(event, "library")}><span></span></div>
@@ -1402,7 +1412,7 @@
           {#each gamePacks as theme}
             <div class="game-pack-row">
               <div class="game-pack-swatch" style={`background:${theme.background}`}></div>
-              <div class="game-pack-info"><b>{theme.name}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · Версия: ${theme.resource_meta.version}` : ""}</small></div>
+              <div class="game-pack-info"><b>{themeTitle(theme)}</b><small>{theme.resource_meta ? `Автор: ${theme.resource_meta.author_nick} · Версия: ${theme.resource_meta.version}` : ""}</small></div>
               <div class="game-pack-actions"><button class="btn" type="button" onclick={() => previewGamePack(theme)}>Просмотреть</button><button class="btn" type="button" disabled={isFavorite(theme)} onclick={() => addToFavorites(theme)}>{isFavorite(theme) ? "✓ В избранном" : "⭐ В избранное"}</button></div>
             </div>
           {/each}
@@ -1768,4 +1778,11 @@
   .range-line output{text-align:right;font-variant-numeric:tabular-nums;opacity:.8}
   .shadow-preview{display:grid;gap:.3rem;padding:1.1rem 1rem;border-radius:.6rem;color:#fff;background:linear-gradient(135deg,#6b8e23,#2f6f9f 55%,#e8c872);font-size:1.15rem}
   .shadow-preview span{font-size:.95rem}
+
+/* Панели визуала не должны перескакивать: библиотека всегда слева, рабочая область справа, ручка-разделитель не занимает ячейку сетки. */
+.layout > .panel-resizer { position: absolute; }
+@media (min-width: 901px) {
+  .layout > .library { grid-column: 1; grid-row: 1; }
+  .layout > .workspace { grid-column: 2; grid-row: 1; }
+}
 </style>

@@ -45,6 +45,12 @@ export interface MelodyRoundsView {
   lyrics: string;
   comment: string;
   revealAudio: string | null;
+  /** From which second and for how many seconds (0 = to the end) the music of the answer plays */
+  revealStart: number;
+  revealClip: number;
+  /** The melody plays to the end: the time of the question is the length of the recording */
+  fullSong: boolean;
+  questionImage: string | null;
   revealImage: string | null;
   /** The missing word appears blinking and then lights up. */
   blink: boolean;
@@ -151,8 +157,10 @@ function questionsOf(round: MelodyRound): MelodyItem[] {
 function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepared {
   const f = item.fields;
   const s = round.settings;
-  const base = { id: item.id, year: "", extra_answers: [] as string[], audio: file(f, "audio"), start_seconds: num(f, "start_seconds", 0) };
-  const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", fullText: "", lyrics: "", comment: text(f, "comment"), revealAudio: null as string | null, revealImage: null as string | null, blink: false, categoryName, price: 0, midi: null as string | null };
+  const full = flag(f, "full_song", false);
+  const base = { id: item.id, year: "", extra_answers: [] as string[], audio: file(f, "audio"), start_seconds: full ? 0 : num(f, "start_seconds", 0) };
+  const reveal = flag(f, "answer_full", true) ? { revealStart: 0, revealClip: 0 } : { revealStart: num(f, "answer_start", 0), revealClip: num(f, "answer_clip", 0) };
+  const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", fullText: "", lyrics: "", comment: text(f, "comment"), revealAudio: null as string | null, revealImage: null as string | null, blink: false, categoryName, price: 0, midi: null as string | null, ...reveal, fullSong: full, questionImage: null as string | null };
 
   if (round.mechanic === "notes_bet") {
     const song: MelodySong = { ...base, audio: null, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: "", clip_seconds: 0, cover: null };
@@ -168,13 +176,13 @@ function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepa
     return { song, guessTime: num(s, "time_seconds", 60), view: { ...empty, points: num(s, "points", 100), answerSeconds: 15, revealSeconds: 0, answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
   }
   if (round.mechanic === "categories") {
-    const clip = num(f, "clip_seconds", 20);
+    const clip = full ? 0 : num(f, "clip_seconds", 20);
     const price = num(f, "price", 100);
     const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: "", clip_seconds: clip, cover: null };
-    return { song, guessTime: clip > 0 ? clip : 20, view: { ...empty, lyrics: text(f, "lyrics"), points: price, price, answerSeconds: num(s, "answer_time", 20), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
+    return { song, guessTime: clip > 0 ? clip : 20, view: { ...empty, lyrics: text(f, "lyrics"), points: price, price, answerSeconds: num(s, "answer_time", 20), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist"), revealAudio: file(f, "answer_audio"), revealImage: file(f, "answer_image"), questionImage: file(f, "image") } };
   }
   if (round.mechanic === "artist") {
-    const clip = num(f, "clip_seconds", 20);
+    const clip = full ? 0 : num(f, "clip_seconds", 20);
     const song: MelodySong = { ...base, title: text(f, "answer_artist"), artist: text(f, "answer_title"), hint: text(f, "hint_text"), clip_seconds: clip, cover: file(f, "answer_image") };
     return { song, guessTime: clip > 0 ? clip : 30, view: { ...empty, promptBefore: text(f, "hint_text"), points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 15), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_artist"), answerSub: text(f, "answer_title"), revealAudio: file(f, "answer_audio"), revealImage: file(f, "answer_image") } };
   }
@@ -182,9 +190,9 @@ function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepa
     const word = text(f, "answer_word");
     const parts = text(f, "text").split("___");
     const song: MelodySong = { ...base, title: word, artist: "", hint: "", clip_seconds: 0, cover: null };
-    return { song, guessTime: num(s, "listen_seconds", 45), view: { ...empty, promptBefore: parts[0], promptAfter: parts.slice(1).join("___"), hasGap: true, gapMask: flag(f, "show_blanks", true) ? gapMaskOf(word) : "_____", points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 15), revealSeconds: num(f, "reveal_time", 10), answerMain: word, answerSub: "", fullText: text(f, "full_text"), revealAudio: file(f, "full_audio"), blink: flag(f, "blink_reveal", true) } };
+    return { song, guessTime: num(s, "listen_seconds", 45), view: { ...empty, promptBefore: parts[0], promptAfter: parts.slice(1).join("___"), hasGap: true, gapMask: flag(f, "show_blanks", true) ? gapMaskOf(word) : "_____", points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 15), revealSeconds: num(f, "reveal_time", 10), answerMain: word, answerSub: "", fullText: text(f, "full_text"), revealAudio: file(f, "full_audio"), revealImage: file(f, "answer_image") ?? file(f, "image"), blink: flag(f, "blink_reveal", true) } };
   }
-  const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: text(f, "hint_text"), clip_seconds: num(f, "clip_seconds", 0), cover: file(f, "cover") };
+  const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: text(f, "hint_text"), clip_seconds: full ? 0 : num(f, "clip_seconds", 0), cover: file(f, "cover") };
   return { song, guessTime: num(s, "guess_time", 30), view: { ...empty, promptBefore: text(f, "hint_text"), points: num(s, "base_points", 1), answerSeconds: 15, revealSeconds: num(s, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
 }
 
@@ -461,6 +469,11 @@ export class MelodyRoundsEngine {
     if (this._phase === "playing" || this._phase === "answering") this._paused = value;
   }
 
+  /** A melody that plays to the end: the operator page reports the length of the recording, and it becomes the time of the question. */
+  setGuessTime(seconds: number) {
+    if (this._prepared?.view.fullSong && Number.isFinite(seconds) && seconds > 0) this._prepared.guessTime = Math.max(3, Math.ceil(seconds));
+  }
+
   /** Called every short step while the melody plays. Returns true when the time ran out. */
   tick(seconds: number): boolean {
     if (this._phase === "playing" && !this._paused && this._turnTeam && this.steps[this._step]?.kind === "marathon") {
@@ -605,7 +618,7 @@ export class MelodyRoundsEngine {
     let extra: MelodyRoundsView | null = null;
     if (round && step) {
       const def = getMechanic(round.mechanic);
-      const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", answerMain: "", answerSub: "", fullText: "", lyrics: "", comment: "", revealAudio: null, revealImage: null, blink: false, points: 0, answerSeconds: 15, revealSeconds: 10, categoryName: "", price: 0, midi: null };
+      const empty = { promptBefore: "", promptAfter: "", hasGap: false, gapMask: "", answerMain: "", answerSub: "", fullText: "", lyrics: "", comment: "", revealAudio: null, revealImage: null, revealStart: 0, revealClip: 0, fullSong: false, questionImage: null, blink: false, points: 0, answerSeconds: 15, revealSeconds: 10, categoryName: "", price: 0, midi: null };
       extra = {
         roundIndex: step.round, roundCount: this.rounds.length, roundName: round.name.trim() || def.title, mechanic: round.mechanic, mechanicTitle: def.title,
         introText: round.intro_text.trim(), introImage: round.intro_image, rulesText: def.rules, backgroundAudio: round.background_audio, backgroundVolume: round.background_volume,

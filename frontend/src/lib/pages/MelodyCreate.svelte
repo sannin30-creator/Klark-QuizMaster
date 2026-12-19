@@ -4,8 +4,32 @@
 <script lang="ts">
   import PackAssetsButton from "$components/editor/PackAssetsButton.svelte";
   import AdminAccess from "$components/editor/AdminAccess.svelte";
+  // Background music of the editor, the same as when a quiz is made. It is quieter while the author listens to a fragment.
+  let setupMusic: HTMLAudioElement | undefined = $state();
+  let gameVolume = $state(1);
+  const musicLevel = () => (previewAudio ? 0 : 0.32 * gameVolume);
+  function applyGameVolume(value: number) {
+    gameVolume = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
+    if (setupMusic) setupMusic.volume = musicLevel();
+  }
+  function startSetupMusic() { if (!setupMusic || previewAudio) return; setupMusic.volume = musicLevel(); void setupMusic.play().catch(() => {}); }
+  const onVolumeChanged = (event: Event) => applyGameVolume(Number((event as CustomEvent<number>).detail));
+  const onStorage = (event: StorageEvent) => { if (event.key === "klark-quizmaster-game-volume" && event.newValue != null) applyGameVolume(Number(event.newValue)); };
+  onMount(() => {
+    const saved = Number(localStorage.getItem("klark-quizmaster-game-volume"));
+    if (Number.isFinite(saved) && localStorage.getItem("klark-quizmaster-game-volume") !== null) applyGameVolume(saved);
+    startSetupMusic();
+    window.addEventListener("pointerdown", startSetupMusic);
+    window.addEventListener("klark-game-volume-changed", onVolumeChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("pointerdown", startSetupMusic);
+      window.removeEventListener("klark-game-volume-changed", onVolumeChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  });
   let developerAccess = $state(typeof sessionStorage !== "undefined" && sessionStorage.getItem("klark-developer-access") === "1");
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import Back from "$assets/icons/back.svg?component";
   import Import from "$assets/icons/import.svg?component";
   import Export from "$assets/icons/export.svg?component";
@@ -20,9 +44,9 @@
   import { saveQuizFile } from "$lib/api/http";
   import { acceptUpload, acceptUploadMany } from "$lib/utils/file";
   import { guessMediaMime } from "$lib/utils/mediaMime";
-  import { parseMidi } from "$lib/utils/melodyMidi";
+  import { midiOffset, parseMidi } from "$lib/utils/melodyMidi";
   import { MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
-  import { builtInThemes, readSavedThemes } from "$lib/visualTheme";
+  import { readSavedThemes, themeTitle } from "$lib/visualTheme";
   import { melodyTourThemes } from "$lib/utils/melodyTourThemes";
   import { MECHANICS, SECTION_TITLES, getMechanic, selectableMechanics, type FieldDef, type FieldSection, type FieldValue, type MechanicId } from "$lib/utils/melodyMechanics";
   import {
@@ -81,7 +105,7 @@
   const imageName = (uuid: string) => $imageStore.find((item) => item.uuid === uuid)?.name ?? "картинка не найдена";
 
   function update(change: (pack: MelodyPackV2) => void) {
-    melodyPackV2.update((pack) => { change(pack); return pack; });
+    melodyPackV2.update((pack) => { change(pack); return { ...pack }; });
   }
   function findItem(pack: MelodyPackV2, itemId: string) {
     for (const round of pack.rounds) for (const group of round.groups) {
@@ -105,7 +129,7 @@
   // ---- files -------------------------------------------------------------------------------------------------------
 
   async function isMidi(file: File): Promise<boolean> {
-    try { return new TextDecoder("latin1").decode(await file.slice(0, 4).arrayBuffer()) === "MThd"; } catch { return false; }
+    try { return midiOffset(new Uint8Array(await file.slice(0, 80).arrayBuffer())) >= 0; } catch { return false; }
   }
 
   async function storeMedia(file: File, kind: "audio" | "midi", allowVideo = false): Promise<StoredMedia | null> {
@@ -150,13 +174,13 @@
   // ---- setters -----------------------------------------------------------------------------------------------------
 
   function setField(itemId: string, key: string, value: FieldValue) {
-    update((pack) => { const found = findItem(pack, itemId); if (found) found.item.fields[key] = value; });
+    update((pack) => { const found = findItem(pack, itemId); if (found) found.group.items[found.index] = { ...found.item, fields: { ...found.item.fields, [key]: value } }; });
   }
   function setRoundProp<K extends "name" | "intro_text" | "intro_image" | "background_audio" | "background_volume" | "theme_id">(roundId: string, key: K, value: MelodyRound[K]) {
-    update((pack) => { const round = pack.rounds.find((entry) => entry.id === roundId); if (round) round[key] = value; });
+    update((pack) => { pack.rounds = pack.rounds.map((entry) => (entry.id === roundId ? { ...entry, [key]: value } : entry)); });
   }
   function setRoundSetting(roundId: string, key: string, value: FieldValue) {
-    update((pack) => { const round = pack.rounds.find((entry) => entry.id === roundId); if (round) round.settings[key] = value; });
+    update((pack) => { pack.rounds = pack.rounds.map((entry) => (entry.id === roundId ? { ...entry, settings: { ...entry.settings, [key]: value } } : entry)); });
   }
   function setGroupName(roundId: string, groupId: string, name: string) {
     update((pack) => { const group = pack.rounds.find((entry) => entry.id === roundId)?.groups.find((entry) => entry.id === groupId); if (group) group.name = name; });
@@ -273,7 +297,7 @@
     const primary = primaryFile(round);
     if (!primary) return;
     const kind = primary.kind === "midi" ? "midi" : "audio";
-    const allowVideo = round.mechanic === "classic" && primary.key === "audio";
+    const allowVideo = ["classic", "artist"].includes(round.mechanic) && primary.key === "audio";
     const files = await acceptUploadMany(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT + (allowVideo ? VIDEO_ACCEPT : ""));
     if (!files || files.length === 0) return;
     let lastId: string | null = null;
@@ -345,7 +369,7 @@
       return;
     }
     const kind = def.kind === "midi" ? "midi" : "audio";
-    const allowVideo = def.key === "audio" ? findItem($melodyPackV2, itemId)?.round.mechanic === "classic" : false;
+    const allowVideo = def.key === "audio" ? ["classic", "artist"].includes(findItem($melodyPackV2, itemId)?.round.mechanic ?? "") : false;
     const file = await acceptUpload(kind === "midi" ? MIDI_ACCEPT : AUDIO_ACCEPT + (allowVideo ? VIDEO_ACCEPT : ""));
     if (!file) return;
     const media = await storeMedia(file, kind, allowVideo);
@@ -377,6 +401,7 @@
   function stopPreview() {
     if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
     if (previewAudio) { previewAudio.pause(); previewAudio = null; }
+    if (setupMusic) setupMusic.volume = 0.32 * gameVolume;
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
     previewKey = null;
   }
@@ -391,6 +416,7 @@
     audio.volume = Math.min(1, Math.max(0, volume));
     previewAudio = audio;
     previewKey = key;
+    if (setupMusic) setupMusic.volume = 0;
     audio.onended = () => stopPreview();
     try {
       audio.currentTime = Math.max(0, startSeconds);
@@ -477,7 +503,7 @@
     }
   }
 
-  const themeList = () => [...builtInThemes(), ...melodyTourThemes(), ...readSavedThemes()];
+  const themeList = () => [...melodyTourThemes(), ...readSavedThemes()];
 </script>
 
 <main class="melody-editor">
@@ -602,7 +628,7 @@
         </div>
 
         {#each SECTIONS as section (section)}
-          {@const defs = def.itemFields.filter((field) => field.section === section)}
+          {@const defs = def.itemFields.filter((field) => field.section === section && (!field.showIf || (item.fields[field.showIf.key] === true) === field.showIf.value))}
           {#if defs.length > 0}
             <div class="card">
               <h3>{SECTION_TITLES[section]}</h3>
@@ -625,7 +651,7 @@
                         {#if typeof value === "string" && value}
                           <span class="media-name">{field.kind === "image" ? imageName(value) : mediaName(value)}{#if field.kind === "midi" && midiNotes[value]} · нот: {midiNotes[value]}{/if}</span>
                           {#if field.kind === "audio"}
-                            <button class="btn" type="button" onclick={() => togglePreview(`${item.id}:${field.key}`, value, field.key === "audio" ? numberOf(item.fields, "start_seconds") : 0, field.key === "audio" ? numberOf(item.fields, "clip_seconds") : 0)}>{previewKey === `${item.id}:${field.key}` ? "⏹ Стоп" : "▶ Слушать"}</button>
+                            <button class="btn" type="button" onclick={() => togglePreview(`${item.id}:${field.key}`, value, field.key === "audio" ? (item.fields.full_song === true ? 0 : numberOf(item.fields, "start_seconds")) : item.fields.answer_full === false ? numberOf(item.fields, "answer_start") : 0, field.key === "audio" ? (item.fields.full_song === true ? 0 : numberOf(item.fields, "clip_seconds")) : item.fields.answer_full === false ? numberOf(item.fields, "answer_clip") : 0)}>{previewKey === `${item.id}:${field.key}` ? "⏹ Стоп" : "▶ Слушать"}</button>
                           {/if}
                           <button class="btn" type="button" onclick={() => setField(item.id, field.key, null)}>Убрать</button>
                         {/if}
@@ -649,6 +675,7 @@
   </div>
 </main>
 
+<audio bind:this={setupMusic} src="/media/Transcendence-chosic.com_.mp3" loop preload="auto" aria-hidden="true"></audio>
 <AdminAccess bind:active={developerAccess} />
 
 <!-- choice of the mechanic of a new round -->
@@ -697,7 +724,7 @@
       <label class="field"><span class="fname">Визуальная тема тура</span>
         <select class="input" value={round.theme_id} onchange={(event) => setRoundProp(round.id, "theme_id", event.currentTarget.value)}>
           <option value="">Как в игре (по умолчанию)</option>
-          {#each themeList() as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+          {#each themeList() as theme (theme.id)}<option value={theme.id}>{themeTitle(theme)}</option>{/each}
         </select>
       </label>
 
@@ -768,8 +795,9 @@
 <style>
   .melody-editor { height: 100%; overflow-y: auto; padding: 1rem 1rem 5rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 1rem; }
   .top { display: flex; gap: 0.6rem; flex-wrap: wrap; }
-  .layout { display: grid; grid-template-columns: minmax(21rem, 30rem) 1fr; gap: 1rem; align-items: start; }
-  .side, .editor { display: grid; gap: 0.8rem; align-content: start; }
+  .layout { display: grid; grid-template-columns: 26rem minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .side, .editor { display: grid; gap: 0.8rem; align-content: start; min-width: 0; }
+  .side { width: 26rem; max-width: 100%; overflow: hidden; }
   .card { background: var(--surface); border: 1px solid var(--surface-light); border-radius: 0.8rem; padding: 1rem; display: grid; gap: 0.7rem; }
   .card h2, .card h3 { margin: 0; }
   .stat-row { display: flex; justify-content: space-between; gap: 0.6rem; }
@@ -795,11 +823,14 @@
   .group-head { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.3rem; }
   .group-name { flex: 1; min-width: 0; font-weight: 700; }
   .item-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
-  .item-list li { display: flex; gap: 0.25rem; align-items: stretch; }
-  .item-pick { flex: 1; display: flex; align-items: center; gap: 0.6rem; text-align: left; padding: 0.45rem 0.65rem; border: 1px solid var(--surface-light); border-radius: 0.5rem; background: var(--app-background); color: inherit; cursor: pointer; min-width: 0; }
+  .item-list li { display: flex; gap: 0.25rem; align-items: stretch; min-width: 0; }
+  .item-list li > button:not(.item-pick) { flex: none; }
+  .item-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.6rem; text-align: left; padding: 0.45rem 0.65rem; border: 1px solid var(--surface-light); border-radius: 0.5rem; background: var(--app-background); color: inherit; cursor: pointer; min-width: 0; }
   li.active .item-pick { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
   .item-num { opacity: 0.6; min-width: 1.4rem; }
-  .item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item-name small { display: inline; }
+  .side :global(h2), .side :global(h3), .side :global(.round-title), .side :global(.round-head b) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .item-name small { opacity: 0.65; }
   .add-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   .hint { margin: 0; opacity: 0.75; font-size: 0.9rem; line-height: 1.4; }

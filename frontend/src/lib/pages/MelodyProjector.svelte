@@ -176,7 +176,11 @@
       </div>
     {:else if state.phase === "playing" || state.phase === "answering"}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
-      <div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div>
+      {#if state.rounds?.questionImage}
+        <img class="qimg" src={state.rounds.questionImage} alt="" />
+      {:else}
+        <div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div>
+      {/if}
       <div class="timer" aria-label="Осталось секунд">{remaining}</div>
       <div class="bar"><div class="bar__fill" style={`width:${(1 - progress) * 100}%`}></div></div>
       {#if state.rounds?.categoryName}<p class="sub">{state.rounds.categoryName} · <b>{state.rounds.price}</b></p>{/if}
@@ -243,6 +247,7 @@
   .theme-decoration { position: absolute; object-fit: contain; }
   .pause-over { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .4rem; background: rgba(0, 0, 0, .45); backdrop-filter: blur(8px); color: var(--quiz-theme-text, #fff); }
   .pause-over h1, .pause-title { font-size: clamp(5rem, 14vw, 11rem); margin: .1em; }
+  .qimg { max-width: min(70vw, 900px); max-height: 38vh; object-fit: contain; border-radius: 1rem; box-shadow: 0 1rem 3rem #0008; }
   .clip { position: fixed; inset: 0; z-index: 6; background: #000; }
   .clip__video { width: 100%; height: 100%; object-fit: contain; display: block; }
   .clip__chip { position: absolute; top: 2vh; right: 2vw; padding: .4rem .9rem; border-radius: 999px; background: rgba(0, 0, 0, .45); backdrop-filter: blur(10px); color: #fff; font-size: clamp(1.1rem, 2vw, 1.8rem); font-weight: 700; }
