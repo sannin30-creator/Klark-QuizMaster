@@ -15,6 +15,8 @@ import { getMechanic } from "$lib/utils/melodyMechanics";
 export const ROUNDS_ENGINE_MECHANICS: MechanicId[] = ["categories", "marathon", "notes_bet", "reverse", "artist", "missing_word", "classic"];
 
 export interface MelodyRoundsView {
+  /** notes tour: the tied notes are counted once */
+  mergeTies?: boolean;
   roundIndex: number;
   roundCount: number;
   roundName: string;
@@ -181,7 +183,7 @@ function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepa
 
   if (round.mechanic === "notes_bet") {
     const song: MelodySong = { ...base, audio: null, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: "", clip_seconds: 0, cover: null };
-    return { song, guessTime: 0, view: { ...empty, midi: file(f, "midi"), promptBefore: text(f, "about_text"), points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 20), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist"), revealAudio: file(f, "answer_audio"), revealImage: file(f, "answer_image") } };
+    return { song, guessTime: 0, view: { ...empty, midi: file(f, "midi"), mergeTies: flag(s, "merge_ties", true), promptBefore: text(f, "about_text"), points: num(s, "points", 100), answerSeconds: num(s, "answer_time", 20), revealSeconds: num(f, "reveal_time", 10), answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist"), revealAudio: file(f, "answer_audio"), revealImage: file(f, "answer_image") } };
   }
   if (round.mechanic === "reverse") {
     // the melody of the question is played backwards by the operator page; after the answer the same fragment (or another version) plays as it is

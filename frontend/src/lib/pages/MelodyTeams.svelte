@@ -24,6 +24,7 @@
   import { builtInThemes, normalizeTheme, prepareThemeForGame, readSavedThemes, themeTitle, type VisualTheme } from "$lib/visualTheme";
   import { AUTO_TOUR_THEME, melodyTourThemes, tourThemeId } from "$lib/utils/melodyTourThemes";
   import { buildMelodyHostScript } from "$lib/utils/melodyHostScript";
+  import IntermediateResultsTable from "$components/IntermediateResultsTable.svelte";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
   import ConcertStartButton from "$components/ConcertStartButton.svelte";
   import ConcertOperatorPanel from "$components/ConcertOperatorPanel.svelte";
@@ -90,6 +91,18 @@
     const item = id && !concertDoneIds.includes(id) ? findConcertBreak(id) : null;
     return item ? { id: item.blockId, title: item.title } : null;
   });
+  /** The table of the intermediate results: the points of every player in every tour that is over. */
+  function resultsFor(state: MelodyState | null) {
+    if (!state || state.phase !== "round_end" || !state.extra || !intermediateOn) return null;
+    const blocks = concertBlocks();
+    if (intermediateRounds[blocks[state.extra.roundIndex]?.id ?? ""] === false) return null;
+    const rounds = Array.from({ length: state.extra.roundIndex + 1 }, (_, k) => ({
+      name: blocks[k]?.name ?? `Тур ${k + 1}`,
+      scores: state.teams.map((team) => (roundScoreSnapshots[k]?.[team.id] ?? 0) - (k > 0 ? roundScoreSnapshots[k - 1]?.[team.id] ?? 0 : 0))
+    }));
+    return { label: phones ? "Игрок" : "Название команды", participants: state.teams.map((team) => ({ id: team.id, name: team.name, score: team.score })), rounds };
+  }
+
   function startConcert(blockId: string) {
     const item = findConcertBreak(blockId);
     if (!item || concertPayload) return;
@@ -138,6 +151,10 @@
   }
   let autoNext = $state(false);
   let shuffleMarathon = $state(false);
+  // intermediate results (the table of points) after the chosen tours, as in the quiz
+  let intermediateOn = $state(true);
+  let intermediateRounds = $state<Record<string, boolean>>({});
+  let roundScoreSnapshots: Record<number, Record<string, number>> = {};
   let pauseMusic: HTMLAudioElement | undefined = $state();
   let resumeAfterPause = false;
 
@@ -283,6 +300,7 @@
       if (engine instanceof MelodyRoundsEngine) engine.setShuffleMarathon(shuffleMarathon);
       engine.start();
       concertDoneIds = [];
+      roundScoreSnapshots = {};
       window.dispatchEvent(new Event("klark-menu-music-stop"));
       lastPhase = null;
       openProjector();
@@ -315,6 +333,7 @@
     syncAudio(next);
     if (next.phase === "reveal" && lastPhase !== "reveal") { revealStartedAt = performance.now(); prepareCover(next); }
     if (next.phase === "answering" && lastPhase !== "answering") { answeringSince = performance.now(); answerLeft = answerLimit(next); answerText = ""; }
+    if (next.phase === "round_end" && next.extra) roundScoreSnapshots[next.extra.roundIndex] = Object.fromEntries(next.teams.map((team) => [team.id, team.score]));
     const justFinished = next.phase === "finished" && lastPhase !== "finished";
     lastPhase = next.phase;
     view = next;
@@ -326,7 +345,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { results: resultsFor(view), ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -582,15 +601,16 @@
     if (piano) { piano.stop(); piano = null; }
   }
 
-  async function playAttempt(uuid: string, count: number) {
+  async function playAttempt(uuid: string, count: number, mergeTies = true) {
     stopPiano();
-    let notes = midiCache.get(uuid);
+    const cacheKey = `${uuid}:${mergeTies}`;
+    let notes = midiCache.get(cacheKey);
     if (!notes) {
       const media = $mediaStore.find((item) => item.uuid === uuid);
       if (!media) { errorDialog("Нет MIDI-файла", "В паке не найден MIDI-файл этого вопроса."); return; }
       try {
-        notes = parseMidi(new Uint8Array(await media.blob.arrayBuffer()));
-        midiCache.set(uuid, notes);
+        notes = parseMidi(new Uint8Array(await media.blob.arrayBuffer()), { mergeTies });
+        midiCache.set(cacheKey, notes);
       } catch (error) {
         errorDialog("MIDI-файл не читается", error instanceof Error ? error.message : "Файл повреждён.");
         return;
@@ -613,7 +633,7 @@
     const key = `${state.song?.id ?? ""}:${notes.playToken}`;
     if (key === notesKey) return;
     notesKey = key;
-    void playAttempt(state.extra.midi, notes.attemptBet);
+    void playAttempt(state.extra.midi, notes.attemptBet, state.extra.mergeTies !== false);
   }
 
   function submitBets() {
@@ -849,6 +869,17 @@
         </select>
       </label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
+      {#if useRounds && concertBlocks().length > 1}
+        <label class="check"><input type="checkbox" bind:checked={intermediateOn} /> Показывать промежуточные результаты (таблицу баллов)</label>
+        {#if intermediateOn}
+          <div class="rounds-pick">
+            <p class="hint">После каких туров показывать таблицу? Можно выбрать несколько туров. После последнего тура игра сразу переходит к итогам.</p>
+            {#each concertBlocks().slice(0, -1) as block (block.id)}
+              <label class="check"><input type="checkbox" checked={intermediateRounds[block.id] !== false} onchange={(event) => (intermediateRounds = { ...intermediateRounds, [block.id]: (event.currentTarget as HTMLInputElement).checked })} /> {block.name}</label>
+            {/each}
+          </div>
+        {/if}
+      {/if}
       {#if marathonInPack}
         <label class="check"><input type="checkbox" bind:checked={shuffleMarathon} /> Марафон: перемешать песни всех игроков (каждому выпадают случайные песни из общего набора, без повторов, в прежнем количестве)</label>
       {/if}
@@ -910,8 +941,14 @@
       {:else if view.phase === "round_end" && view.extra}
         <div class="reveal">
           <h2>Итоги тура «{view.extra.roundName}»</h2>
-          <p class="hint">Таблица показана на проекторе.</p>
-          <button class="btn btn--primary big" onclick={next}>Дальше →</button>
+          {#if resultsFor(view)}
+            {@const table = resultsFor(view)!}
+            <p class="hint">Таблица показана на проекторе.</p>
+            <IntermediateResultsTable participants={table.participants} rounds={table.rounds} participantLabel={phones ? "Игрок" : "Название команды"} />
+          {:else}
+            <p class="hint">Тур завершён. Промежуточные результаты для этого тура не показываются.</p>
+          {/if}
+          <button class="btn btn--primary big" onclick={next}>{resultsFor(view) ? "▶ Продолжить игру" : "Дальше →"}</button>
         </div>
       {:else if view.extra?.mechanic === "notes_bet" && view.phase === "ready"}
         <div class="reveal">

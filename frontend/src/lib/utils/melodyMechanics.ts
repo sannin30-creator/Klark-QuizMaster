@@ -193,10 +193,11 @@ export const MECHANICS: MechanicDef[] = [
       points(),
       { key: "min_notes", label: "Наименьшая ставка (нот)", kind: "number", min: 1, max: 50, def: 1, section: "main" },
       { key: "max_notes", label: "Наибольшая ставка (нот)", kind: "number", min: 1, max: 100, def: 20, section: "main" },
+      { key: "merge_ties", label: "Не считать связанные ноты (лиги) отдельными", kind: "bool", def: true, section: "main", help: "Одна долгая нота, разбитая в MIDI на несколько одинаковых подряд, считается за одну. Выключите, если в мелодии есть повторяющиеся ноты без паузы между ними." },
       answerTime
     ],
     itemFields: [
-      { key: "midi", label: "MIDI-файл с одной партией", kind: "midi", section: "main", required: true, help: "Программа сама сыграет нужное число нот звуком пианино." },
+      { key: "midi", label: "MIDI-файл с одной партией", kind: "midi", section: "main", required: true, help: "Программа сама сыграет нужное число нот звуком пианино. Считаются только звучащие ноты: паузы (в том числе очень тихие и нулевой длины «ноты-паузы») не учитываются." },
       { key: "about_text", label: "О чём песня (прочитает ведущий)", kind: "textarea", section: "main", required: true, maxLength: 400 },
       { key: "answer_title", label: "Название песни", kind: "text", section: "answer", required: true, maxLength: 100 },
       { key: "answer_artist", label: "Исполнитель", kind: "text", section: "answer", required: true, maxLength: 100 },

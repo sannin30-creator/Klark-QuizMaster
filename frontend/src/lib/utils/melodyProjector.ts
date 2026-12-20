@@ -24,6 +24,8 @@ export interface MelodyProjectorState {
   /** v1.15: the game with rounds. The answer of the question is inside only in the "reveal" phase. */
   rounds?: MelodyProjectorRounds | null;
   videoUrl?: string | null;
+  /** The table of the intermediate results (after a tour); null when the operator does not show it */
+  results?: { label?: string; participants: { id: string; name: string; score: number }[]; rounds: { name: string; scores: number[] }[] } | null;
   questionImage?: string | null;
 }
 

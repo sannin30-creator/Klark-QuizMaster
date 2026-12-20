@@ -13,6 +13,11 @@ export interface MidiNote {
   velocity: number;
 }
 
+/** The loudness (1-127) up to which a note is a rest and not counted. */
+const SILENT_VELOCITY = 3;
+/** How many ticks of a gap still count as "the same note goes on" (rounding of editors). */
+const TIE_TOLERANCE_TICKS = 2;
+
 interface RawNote { tick: number; endTick: number; pitch: number; velocity: number }
 
 class Reader {
@@ -50,7 +55,13 @@ export function midiOffset(bytes: Uint8Array): number {
   return -1;
 }
 
-export function parseMidi(input: Uint8Array): MidiNote[] {
+export interface ParseOptions {
+  /** A note that starts where the same note ends (a tie) is one long note and is counted once. */
+  mergeTies?: boolean;
+}
+
+export function parseMidi(input: Uint8Array, options: ParseOptions = {}): MidiNote[] {
+  const mergeTies = options.mergeTies !== false;
   const offset = midiOffset(input);
   if (offset < 0) throw new Error("Это не MIDI-файл.");
   const bytes = offset ? input.subarray(offset) : input;
@@ -138,9 +149,11 @@ export function parseMidi(input: Uint8Array): MidiNote[] {
     return seconds + ((tick - lastTick) / ticksPerQuarter) * (micros / 1e6);
   };
 
+  // Only sounding notes are counted: a "note" that is silent (almost zero loudness) or has no length is how some editors write a rest.
+  const audible = (list: RawNote[]) => list.filter((note) => note.velocity > SILENT_VELOCITY && note.endTick > note.tick);
   let best: RawNote[] = [];
-  for (const list of (parts.size ? parts : drumParts).values()) if (list.length > best.length) best = list;
-  if (best.length === 0) throw new Error("В MIDI-файле нет нот.");
+  for (const list of (parts.size ? parts : drumParts).values()) { const real = audible(list); if (real.length > best.length) best = real; }
+  if (best.length === 0) throw new Error("В MIDI-файле нет звучащих нот.");
 
   // a chord is reduced to its highest note
   const byTick = new Map<number, RawNote>();
@@ -148,8 +161,15 @@ export function parseMidi(input: Uint8Array): MidiNote[] {
     const present = byTick.get(note.tick);
     if (!present || note.pitch > present.pitch) byTick.set(note.tick, note);
   }
-  return [...byTick.values()]
-    .sort((a, b) => a.tick - b.tick)
+  const ordered = [...byTick.values()].sort((a, b) => a.tick - b.tick);
+  // Tied notes: the same pitch that begins at (or before) the end of the previous note just prolongs it.
+  const sounding: RawNote[] = [];
+  for (const note of ordered) {
+    const last = sounding[sounding.length - 1];
+    if (mergeTies && last && last.pitch === note.pitch && note.tick <= last.endTick + TIE_TOLERANCE_TICKS) last.endTick = Math.max(last.endTick, note.endTick);
+    else sounding.push({ ...note });
+  }
+  return sounding
     .map((note) => {
       const time = toSeconds(note.tick);
       return { time, duration: Math.max(0.08, toSeconds(Math.max(note.endTick, note.tick)) - time), pitch: note.pitch, velocity: note.velocity };

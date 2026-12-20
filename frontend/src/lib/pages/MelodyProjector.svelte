@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { MELODY_CHANNEL, type MelodyProjectorState } from "$lib/utils/melodyProjector";
   import { installThemeFont, normalizeTheme, resolveThemeScreenKind, themeCss, themeScreen, type ThemeScreenKind, type VisualTheme } from "$lib/visualTheme";
+  import IntermediateResultsTable from "$components/IntermediateResultsTable.svelte";
   import ConcertScreen from "$components/ConcertScreen.svelte";
   import type { ConcertPayload } from "$stores/concertStore";
   import { tourOfTheme } from "$lib/utils/melodyTourThemes";
@@ -116,13 +117,13 @@
       <p class="sub intro-text">{state.rounds.rulesText}</p>
       <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
     {:else if state.phase === "round_end" && state.rounds}
-      <p class="kicker">ТУР ЗАВЕРШЁН · ИТОГИ ТУРА {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
-      <h1>{state.rounds.roundName}</h1>
-      <ol class="standings">
-        {#each [...state.teams].sort((a, b) => b.score - a.score) as team, index}
-          <li><span class="place">{index + 1}</span><span class="name">{team.name}</span><b>{team.score}</b></li>
-        {/each}
-      </ol>
+      {#if state.results}
+        <div class="results-wrap"><IntermediateResultsTable participants={state.results.participants} rounds={state.results.rounds} participantLabel={state.results.label ?? "Название команды"} /></div>
+      {:else}
+        <p class="kicker">ТУР {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
+        <h1>Тур завершён</h1>
+        <p class="sub">{state.rounds.roundName}</p>
+      {/if}
     {:else if state.phase === "bets" && state.rounds?.notes}
       <p class="kicker">{state.rounds.roundName.toUpperCase()} · СТАВКИ</p>
       <h1>За сколько нот вы узнаете песню?</h1>
@@ -248,6 +249,7 @@
   .theme-decoration { position: absolute; object-fit: contain; }
   .pause-over { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .4rem; background: rgba(0, 0, 0, .45); backdrop-filter: blur(8px); color: var(--quiz-theme-text, #fff); }
   .pause-over h1, .pause-title { font-size: clamp(5rem, 14vw, 11rem); margin: .1em; }
+  .results-wrap { width: min(92vw, 1400px); max-height: 88vh; overflow: auto; }
   .qimg { max-width: min(70vw, 900px); max-height: 38vh; object-fit: contain; border-radius: 1rem; box-shadow: 0 1rem 3rem #0008; }
   .clip { position: fixed; inset: 0; z-index: 6; background: #000; }
   .clip__video { width: 100%; height: 100%; object-fit: contain; display: block; }
