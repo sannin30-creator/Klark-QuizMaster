@@ -7,7 +7,7 @@ import { strToU8, unzipSync, zipSync } from "fflate";
 import { v4 } from "uuid";
 import { z } from "zod";
 import {
-  APP_VERSION, DEFAULT_MAX_PLAYERS, DEFAULT_MAX_QUESTIONS, MAX_MAX_PLAYERS, MAX_QUESTIONS, MELODY_GAME_TYPE,
+  APP_VERSION, DEFAULT_MAX_PLAYERS, DEFAULT_MAX_QUESTIONS, MAX_MAX_PLAYERS, MELODY_MAX_QUESTIONS, MELODY_GAME_TYPE,
   MIN_MAX_PLAYERS, MIN_MAX_QUESTIONS
 } from "$lib/constants";
 import { NameFiltering } from "$api/models";
@@ -297,7 +297,7 @@ const fileSchemaV2 = z.object({
   description: z.string().default(""),
   author_nick: z.string().default(""),
   max_players: z.number().int().min(MIN_MAX_PLAYERS).max(MAX_MAX_PLAYERS).default(DEFAULT_MAX_PLAYERS),
-  max_questions: z.number().int().min(MIN_MAX_QUESTIONS).max(MAX_QUESTIONS).default(DEFAULT_MAX_QUESTIONS),
+  max_questions: z.number().int().min(MIN_MAX_QUESTIONS).max(MELODY_MAX_QUESTIONS).default(DEFAULT_MAX_QUESTIONS),
   filtering: z.string().default(NameFiltering.Medium),
   rounds: z.array(roundSchema).default([]),
   images: z.array(z.object({ uuid: z.string(), name: z.string(), size: z.number(), type: z.string() })).default([]),

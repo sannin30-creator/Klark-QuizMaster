@@ -16,7 +16,7 @@
   import { parseMidi, type MidiNote } from "$lib/utils/melodyMidi";
   import { reverseAudioBlob } from "$lib/utils/melodyReverse";
   import { playPiano, type PianoPlayback } from "$lib/utils/melodyPiano";
-  import { MelodyRoundsEngine, ROUNDS_ENGINE_MECHANICS, countPlayableQuestions, needsRoundsEngine, playableRounds } from "$lib/utils/melodyRounds";
+  import { MelodyRoundsEngine, hasMarathon, ROUNDS_ENGINE_MECHANICS, countPlayableQuestions, needsRoundsEngine, playableRounds } from "$lib/utils/melodyRounds";
   import type { MelodyPack } from "$lib/utils/melodyFormat";
   import { readMelodyArchive, toLegacyPack, type MelodyPackV2 } from "$lib/utils/melodyPackV2";
   import { MELODY_CHANNEL, buildProjectorState } from "$lib/utils/melodyProjector";
@@ -137,11 +137,15 @@
     }
   }
   let autoNext = $state(false);
+  let shuffleMarathon = $state(false);
+  let pauseMusic: HTMLAudioElement | undefined = $state();
+  let resumeAfterPause = false;
 
   // ---- game --------------------------------------------------------------------------------------------------------
   let engine: MelodyEngine | MelodyRoundsEngine | null = null;
   // v1.15: a pack with rounds (туры) is played by the engine with rounds, a pack of the old kind by the old engine.
   let packV2 = $state<MelodyPackV2 | null>(null);
+  const marathonInPack = $derived(!!packV2 && hasMarathon(packV2));
   let useRounds = $state(false);
   let introImageUrl: string | null = null;
   let revealImageUrl: string | null = null;
@@ -276,6 +280,7 @@
       themeDirty = true;
       const players = phones ? namedPlayers.map((item) => ({ id: String(item.id), name: item.name })) : teams.map((team) => ({ id: team.id, name: team.name.trim() }));
       engine = useRounds && packV2 ? new MelodyRoundsEngine(packV2, players) : new MelodyEngine(pack, players);
+      if (engine instanceof MelodyRoundsEngine) engine.setShuffleMarathon(shuffleMarathon);
       engine.start();
       concertDoneIds = [];
       window.dispatchEvent(new Event("klark-menu-music-stop"));
@@ -336,7 +341,7 @@
       lastVideoSync = now;
       channel?.postMessage({ type: "melody-video-sync", time: audio.currentTime, playing: !audio.paused });
     }
-    if (!engine || !view) return;
+    if (!engine || !view || view.paused) return;
     if (view.phase === "playing") {
       const before = view.phase;
       engine.tick(dt);
@@ -361,6 +366,15 @@
   function play() { engine?.play(); refresh(); }
   function buzz(teamId: string) { if (engine?.buzz(teamId)) refresh(); }
   function judge(correct: boolean) { engine?.judge(correct); refresh(); }
+  // the music of the pause is the same as in the quiz
+  $effect(() => {
+    const el = pauseMusic;
+    if (!el) return;
+    el.volume = Math.min(1, 0.5 * gameVolume);
+    if (view?.paused && !concertPayload) { if (el.paused) void el.play().catch(() => {}); }
+    else { el.pause(); try { el.currentTime = 0; } catch { /* nothing to rewind */ } }
+  });
+
   function togglePause() { if (engine && view) { engine.pause(!view.paused); refresh(); } }
   function skip() { engine?.skip(); refresh(); }
   function next() {
@@ -441,7 +455,10 @@
     if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
     if (!audio) return;
     if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
-    const shouldPlay = (state.phase === "playing" && !state.paused) || (state.phase === "reveal" && lastPhase !== "reveal");
+    if (state.paused && !audio.paused) resumeAfterPause = true;
+    const resume = resumeAfterPause && !state.paused && (state.phase === "reveal" || state.phase === "playing");
+    if (!state.paused) resumeAfterPause = false;
+    const shouldPlay = (state.phase === "playing" && !state.paused) || (state.phase === "reveal" && lastPhase !== "reveal") || resume;
     if (shouldPlay) {
       audio.play().catch(() => errorDialog("Звук не запустился", "Браузер не разрешил воспроизведение. Нажмите «Пауза» и затем «Продолжить»."));
     } else if (state.phase === "answering" || state.paused || state.phase === "finished" || state.phase === "lobby") {
@@ -503,7 +520,11 @@
     const uuid = state.phase === "intro" || state.phase === "rules" ? (state.extra?.backgroundAudio ?? null) : null;
     if (!uuid) { stopBackground(); return; }
     bgVolume = Math.max(0, Math.min(1, (state.extra?.backgroundVolume ?? 60) / 100));
-    if (bgAudio && bgKey === uuid) { bgAudio.volume = bgVolume * gameVolume; return; }
+    if (bgAudio && bgKey === uuid) {
+      bgAudio.volume = bgVolume * gameVolume;
+      if (state.paused) bgAudio.pause(); else if (bgAudio.paused) bgAudio.play().catch(() => { /* by hand */ });
+      return;
+    }
     stopBackground();
     const media = $mediaStore.find((item) => item.uuid === uuid);
     if (!media) return;
@@ -745,6 +766,7 @@
   // ---- keyboard ----------------------------------------------------------------------------------------------------
 
   function onKeydown(event: KeyboardEvent) {
+    if (view?.paused) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
     if (!view || concertPayload) return;
@@ -827,6 +849,9 @@
         </select>
       </label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
+      {#if marathonInPack}
+        <label class="check"><input type="checkbox" bind:checked={shuffleMarathon} /> Марафон: перемешать песни всех игроков (каждому выпадают случайные песни из общего набора, без повторов, в прежнем количестве)</label>
+      {/if}
 
       <div class="row">
         <button type="button" class="btn" onclick={downloadScript} disabled={!pack}>📄 Сценарий для ведущего</button>
@@ -856,6 +881,10 @@
         </span>
       </div>
 
+      {#if !concertPayload}
+        <div class="row pause-row"><button class="btn" class:btn--primary={view.paused} onclick={togglePause}>{view.paused ? "▶ Продолжить игру" : "⏸ Пауза"}</button>{#if view.paused}<span class="hint">Игра на паузе: на втором экране показана пауза, таймеры и звук остановлены.</span>{/if}</div>
+      {/if}
+      <div class="game-body" inert={view.paused}>
       {#if view.song && view.phase !== "reveal"}
         <div class="secret" title="Это видите только вы">🤫 Ответ: <b>{view.song.title}</b>{#if view.song.artist.trim()} · {view.song.artist}{/if}{#if view.song.extra_answers.length} <small>(также: {view.song.extra_answers.join("; ")})</small>{/if}</div>
       {/if}
@@ -972,7 +1001,6 @@
 
       {#if view.phase === "playing" || view.phase === "answering" || view.phase === "ready" || view.phase === "bets" || view.phase === "notes"}
         <div class="row">
-          {#if view.phase === "playing"}<button class="btn" onclick={togglePause}>{view.paused ? "▶ Продолжить" : "⏸ Пауза"}</button>{/if}
           <button class="btn" onclick={skip}>⏭ Пропустить мелодию</button>
         </div>
       {/if}
@@ -990,10 +1018,12 @@
           </div>
         {/each}
       </div>
+      </div>
     </section>
   {/if}
 </main>
 
+<audio bind:this={pauseMusic} loop preload="auto" src="/media/shagi-v-neizvedannoe-2-8224a9.mp3" aria-hidden="true"></audio>
 <ConcertSetupModal bind:visible={concertVisible} blocks={concertBlocks()} />
 {#if concertPayload}
   <ConcertOperatorPanel payload={concertPayload} paused={concertPaused} mode={$concertSetup.mode} blocked={concertBlocked} ended={concertEnded} progress={concertProgress}

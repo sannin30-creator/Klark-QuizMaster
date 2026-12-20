@@ -45,7 +45,7 @@
   import { acceptUpload, acceptUploadMany } from "$lib/utils/file";
   import { guessMediaMime } from "$lib/utils/mediaMime";
   import { midiOffset, parseMidi } from "$lib/utils/melodyMidi";
-  import { MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
+  import { MELODY_MAX_QUESTIONS as MAX_QUESTIONS, MAX_MAX_PLAYERS, MIN_MAX_PLAYERS } from "$lib/constants";
   import { readSavedThemes, themeTitle } from "$lib/visualTheme";
   import { melodyTourThemes } from "$lib/utils/melodyTourThemes";
   import { MECHANICS, SECTION_TITLES, getMechanic, selectableMechanics, type FieldDef, type FieldSection, type FieldValue, type MechanicId } from "$lib/utils/melodyMechanics";
@@ -774,7 +774,7 @@
     <label class="field"><span class="fname">Максимум игроков <HelpTooltip id="melody-max-players" text={`От ${MIN_MAX_PLAYERS} до ${MAX_MAX_PLAYERS}. Как в викторине: больше участников подключиться не сможет.`} /></span>
       <input class="input num" type="number" min={MIN_MAX_PLAYERS} max={MAX_MAX_PLAYERS} bind:value={$melodyPackV2.max_players} onchange={normalizeGameSettings} />
     </label>
-    <label class="field"><span class="fname">Максимум вопросов в игре <HelpTooltip id="melody-max-questions" text={`Не больше ${MAX_QUESTIONS}, как в викторине. Считаются все вопросы всех туров.`} /></span>
+    <label class="field"><span class="fname">Максимум вопросов в игре <HelpTooltip id="melody-max-questions" text={`Не больше ${MAX_QUESTIONS}. Считаются все вопросы всех туров.`} /></span>
       <input class="input num" type="number" min="1" max={MAX_QUESTIONS} bind:value={$melodyPackV2.max_questions} onchange={normalizeGameSettings} />
     </label>
     <label class="field"><span class="fname">Фильтрация имён игроков <HelpTooltip id="melody-name-filtering" text="Как в викторине: отсекает нежелательные имена участников." /></span>

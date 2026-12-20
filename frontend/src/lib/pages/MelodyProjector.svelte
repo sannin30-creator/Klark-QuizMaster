@@ -212,6 +212,7 @@
             <h1>{state.reveal.title}</h1>
             {#if state.reveal.artist}<p class="sub"><b>{state.reveal.artist}</b>{state.reveal.year ? ` · ${state.reveal.year}` : ""}</p>{/if}
             {#if state.rounds?.lyrics}<p class="sub lyrics">{state.rounds.lyrics}</p>{/if}
+        {#if state.rounds?.comment}<p class="sub note">💡 {state.rounds.comment}</p>{/if}
           {/if}
           {#if state.result?.kind === "correct" && state.result.teamName}
             <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>

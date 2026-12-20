@@ -20,6 +20,8 @@ export const MIN_ANSWERS: number = 1;
 export const MAX_ANSWERS: number = 8;
 // v1.6: the author chooses the question limit of a quiz in the quiz settings; it can never exceed MAX_QUESTIONS.
 export const MAX_QUESTIONS: number = 70;
+/** The music game has several tours with many songs (a marathon alone holds a set for each team), so its limit is higher than the quiz one. */
+export const MELODY_MAX_QUESTIONS: number = 120;
 export const MIN_MAX_QUESTIONS: number = 1;
 export const DEFAULT_MAX_QUESTIONS: number = 50;
 export const MAX_QUESTION_LENGTH = 400;
@@ -57,4 +59,4 @@ export const MELODY_DEFAULT_GUESS_TIME: number = 30;
 export const MELODY_DEFAULT_REVEAL_TIME: number = 10;
 
 /** GitHub repository with the releases of the program, as "owner/name". The button "Проверить обновление" looks there. */
-export const UPDATE_REPO = "";
+export const UPDATE_REPO = "sannin30-creator/Klark-QuizMaster";

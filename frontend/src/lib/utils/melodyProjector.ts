@@ -54,6 +54,7 @@ export interface MelodyProjectorRounds {
   /** Only in the "reveal" phase */
   fullText: string;
   lyrics: string;
+  comment?: string;
   blink: boolean;
 }
 
@@ -106,7 +107,7 @@ export function buildProjectorState(state: MelodyState, packName: string, coverU
             ? { chooserName: nameOf(state.extra.board.chooserTeamId), categories: state.extra.board.categories.map((category) => ({ name: category.name, cells: category.cells.map((cell) => cell.used) })) }
             : null,
           promptBefore: state.extra.promptBefore, promptAfter: state.extra.promptAfter, hasGap: state.extra.hasGap, gapMask: state.extra.gapMask,
-          fullText: showAnswer ? state.extra.fullText : "", lyrics: showAnswer ? state.extra.lyrics : "", blink: showAnswer ? state.extra.blink : false
+          fullText: showAnswer ? state.extra.fullText : "", lyrics: showAnswer ? state.extra.lyrics : "", comment: showAnswer ? state.extra.comment : "", blink: showAnswer ? state.extra.blink : false
         }
       : null
   };

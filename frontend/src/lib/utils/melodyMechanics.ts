@@ -57,6 +57,8 @@ function songTitle(fields: Record<string, FieldValue>): string {
 
 const comment: FieldDef = { key: "comment", label: "Заметка для ведущего", kind: "textarea", section: "extra", maxLength: 1500, help: "Краткая информация о песне. Её увидит только ведущий, игроки нет." };
 const revealTime: FieldDef = { key: "reveal_time", label: "Сколько секунд показывать правильный ответ", kind: "number", section: "answer", min: 3, max: 60, def: 10 };
+/** With "play the music of the answer to the end" the answer stays on the screen as long as the music plays, so the time is not asked. */
+const revealTimeUnlessFull: FieldDef = { ...revealTime, showIf: { key: "answer_full", value: false } };
 const NOT_FULL = { showIf: { key: "full_song", value: false } } as const;
 const fullSong: FieldDef = { key: "full_song", label: "Играть мелодию целиком", kind: "bool", section: "main", def: false, help: "Включите, если фрагмент уже подготовлен и обрезан. Выключите, чтобы задать, с какой секунды и сколько секунд играть." };
 const clipField = (label: string, def = 20, min = 3): FieldDef => ({ key: "clip_seconds", label, kind: "number", section: "main", min, max: 120, def, ...NOT_FULL });
@@ -98,7 +100,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_image", label: "Картинка к правильному ответу", kind: "image", section: "answer" },
       { key: "answer_audio", label: "Музыка к правильному ответу", kind: "audio", section: "answer", help: "Необязательно: сыграет при показе ответа, например полная версия песни." },
       ...answerPlay,
-      revealTime,
+      revealTimeUnlessFull,
       comment
     ],
     itemTitle: (fields) => songTitle(fields),
@@ -124,7 +126,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "full_audio", label: "Полная версия мелодии для показа ответа", kind: "audio", section: "answer" },
       ...answerPlay,
       { key: "blink_reveal", label: "Слово появляется мигая через 3 секунды, потом загорается целиком", kind: "bool", section: "answer", def: true },
-      revealTime,
+      revealTimeUnlessFull,
       comment
     ],
     itemTitle: (fields) => str(fields, "text").replace(/\s+/g, " ").slice(0, 60) || str(fields, "answer_word")
@@ -174,7 +176,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_image", label: "Изображение исполнителя", kind: "image", section: "answer" },
       { key: "answer_audio", label: "Другой фрагмент песни для показа ответа", kind: "audio", section: "answer" },
       ...answerPlay,
-      revealTime,
+      revealTimeUnlessFull,
       comment
     ],
     itemTitle: (fields) => songTitle(fields)
@@ -201,7 +203,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_audio", label: "Оригинал песни (mp3) для показа ответа", kind: "audio", section: "answer" },
       ...answerPlay,
       { key: "answer_image", label: "Изображение для показа ответа", kind: "image", section: "answer" },
-      revealTime,
+      revealTimeUnlessFull,
       comment
     ],
     itemTitle: (fields) => songTitle(fields) || str(fields, "about_text").slice(0, 60)
@@ -223,7 +225,7 @@ export const MECHANICS: MechanicDef[] = [
       { key: "answer_image", label: "Изображение для показа ответа", kind: "image", section: "answer" },
       { key: "answer_audio", label: "Другая версия для показа ответа", kind: "audio", section: "answer", help: "Необязательно. Если не задана, после ответа сыграет тот же фрагмент, но в нормальном направлении." },
       ...answerPlay,
-      revealTime,
+      revealTimeUnlessFull,
       comment
     ],
     itemTitle: (fields) => songTitle(fields)
@@ -263,6 +265,10 @@ export const MECHANICS: MechanicDef[] = [
     itemTitle: (fields) => songTitle(fields)
   }
 ];
+
+// A short note about the song that the host reads after the answer; it is also shown on the screen with the answer.
+const commentField: FieldDef = { key: "comment", label: "Комментарий к правильному ответу", kind: "textarea", section: "answer", maxLength: 400, help: "Познавательная справка о песне: появится на экране вместе с ответом, а в сценарии ведущего будет напечатана." };
+for (const mechanic of MECHANICS) if (!mechanic.itemFields.some((field) => field.key === "comment")) mechanic.itemFields.push(commentField);
 
 export function getMechanic(id: string): MechanicDef {
   return MECHANICS.find((mechanic) => mechanic.id === id) ?? MECHANICS[MECHANICS.length - 1];

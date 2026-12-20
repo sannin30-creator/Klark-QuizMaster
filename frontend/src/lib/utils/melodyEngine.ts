@@ -122,7 +122,7 @@ export class MelodyEngine {
   }
 
   pause(value: boolean) {
-    if (this._phase === "playing" || this._phase === "answering") this._paused = value;
+    if (this._phase !== "lobby" && this._phase !== "finished") this._paused = value;
   }
 
   /** Called every short step while the melody plays. Returns true when the time ran out. */

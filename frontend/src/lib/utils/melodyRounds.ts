@@ -141,6 +141,23 @@ function decksOf(round: MelodyRound): MelodyItem[][] {
   return round.groups.map((group) => group.items.filter((item) => isPlayableItem(round.mechanic, item))).filter((deck) => deck.length > 0);
 }
 
+/** The marathon sets, mixed: all melodies of all players go into one heap and are dealt out again, so that every player keeps the number of melodies of his own set and no melody is played twice. */
+export function shuffledDecks(round: MelodyRound): MelodyItem[][] {
+  const decks = decksOf(round);
+  const pool = decks.flat();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  let at = 0;
+  return decks.map((deck) => { const part = pool.slice(at, at + deck.length); at += deck.length; return part; });
+}
+
+/** True when the pack has a marathon round that can be played: the operator may then mix the sets. */
+export function hasMarathon(pack: MelodyPackV2): boolean {
+  return pack.rounds.some((round) => round.mechanic === "marathon" && decksOf(round).length > 0);
+}
+
 export function playableRounds(pack: MelodyPackV2): MelodyRound[] {
   return pack.rounds.filter((round) => ROUNDS_ENGINE_MECHANICS.includes(round.mechanic) && round.groups.some((group) => group.items.some((item) => isPlayableItem(round.mechanic, item))));
 }
@@ -208,6 +225,7 @@ export class MelodyRoundsEngine {
   private _buzzed: string | null = null;
   private _result: RoundResult | null = null;
   private _paused = false;
+  private _shuffleMarathon = false;
   /** v1.15 board rounds: the notes already played, the team that chooses, the number of questions asked in the game */
   private _used = new Set<string>();
   private _chooser: string | null = null;
@@ -281,7 +299,7 @@ export class MelodyRoundsEngine {
     else if (step.kind === "rules") this._phase = "rules";
     else if (step.kind === "marathon") {
       const round = this.rounds[step.round];
-      const decks = decksOf(round);
+      const decks = this._shuffleMarathon ? shuffledDecks(round) : decksOf(round);
       this._turns = this._teams.map((team) => team.id);
       this._turnDecks = new Map(this._turns.map((id, position) => [id, decks[position]] as [string, MelodyItem[]]));
       this._turnTime = num(round.settings, "time_seconds", 60);
@@ -465,8 +483,12 @@ export class MelodyRoundsEngine {
     this._phase = "playing";
   }
 
+  /** marathon: mix the melodies of all players before the round (call before start) */
+  setShuffleMarathon(value: boolean) { this._shuffleMarathon = value; }
+
+  /** The pause stops the whole game, in any step of it. */
   pause(value: boolean) {
-    if (this._phase === "playing" || this._phase === "answering") this._paused = value;
+    if (this._phase !== "lobby" && this._phase !== "finished") this._paused = value;
   }
 
   /** A melody that plays to the end: the operator page reports the length of the recording, and it becomes the time of the question. */
