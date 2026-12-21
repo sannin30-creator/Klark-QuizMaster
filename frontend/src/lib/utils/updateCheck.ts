@@ -20,7 +20,7 @@ export function isNewer(remote: string, local: string): boolean {
 /** Returns null when the repository has no release yet. */
 export async function fetchLatestRelease(repo: string): Promise<UpdateInfo | null> {
   const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
-  if (response.status === 404) return null;
+  if (response.status === 404) return null; // no release yet (or the repository is private: GitHub then answers the same)
   if (response.status === 403) throw new Error("GitHub временно ограничил число запросов. Повторите проверку через час.");
   if (!response.ok) throw new Error(`GitHub ответил ошибкой ${response.status}.`);
   const data = await response.json();
