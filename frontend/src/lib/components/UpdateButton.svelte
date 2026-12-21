@@ -16,7 +16,7 @@
     try {
       const release = await fetchLatestRelease(UPDATE_REPO);
       recordInfo("Обновление: проверка", { current: APP_VERSION, latest: release?.version ?? "нет релизов" });
-      if (!release) { successDialog("Обновлений нет", "В репозитории пока нет опубликованных версий."); return; }
+      if (!release) { successDialog("Обновлений нет", "На GitHub нет опубликованных релизов (раздел Releases). Если релиз есть, проверьте, что репозиторий открытый: из закрытого репозитория программа обновиться не может."); return; }
       if (!isNewer(release.version, APP_VERSION)) { successDialog("Обновлений нет", `У вас последняя версия: ${APP_VERSION}.`); return; }
       const notes = release.notes.trim().replace(/\s+\n/g, "\n").slice(0, 700);
       const tauri = (window as any).__TAURI__;
