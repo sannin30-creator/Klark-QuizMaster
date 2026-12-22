@@ -5,6 +5,7 @@
   import { measureQuestionAudio } from "$lib/utils/audioDuration";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
   import { concertSetup } from "$stores/concertStore";
+  import { concertTotal, describeParts, estimateQuiz, formatApproxTime, measureConcert, quizFromPack, type Estimate } from "$lib/utils/gameDuration";
   import { get } from "svelte/store";
   import { slide } from "svelte/transition";
   import { ClientMessage, errorText, ServerError } from "$api/models";
@@ -69,30 +70,29 @@
   function startSetupMusic(){ /* Audio is projector-only. */ }
   function stopSetupMusic(){ /* Audio is projector-only. */ }
 
-  function formatApproxTime(totalSeconds: number): string {
-    const minutes = Math.max(1, Math.round(totalSeconds / 60));
-    if (minutes < 60) return `около ${minutes} мин.`;
-    const h = Math.floor(minutes / 60); const m = minutes % 60;
-    return m ? `около ${h} ч. ${m} мин.` : `около ${h} ч.`;
-  }
+  let concertDurations = $state<Record<string, number>>({});
+  $effect(() => {
+    const setup = $concertSetup;
+    let alive = true;
+    void measureConcert(setup).then((value) => { if (alive) concertDurations = value; });
+    return () => { alive = false; };
+  });
+  const phoneEstimate = $derived.by((): Estimate => {
+    if (!loadedQuiz) return { seconds: 0, parts: [] };
+    const data = quizFromPack(loadedQuiz.questions ?? [], loadedQuiz.blocks ?? [], loadedQuiz.no_block_settings);
+    const keys = [...new Set(data.questions.map((q) => q.block ?? "__main__"))];
+    const blockOf = (key: string): any => (loadedQuiz?.blocks ?? []).find((b: any) => b.id === key) ?? loadedQuiz?.no_block_settings;
+    return estimateQuiz({
+      ...data, mode: "phones", speed: phoneGameMode === "speed", teams: 10,
+      startSlide: !!(loadedQuiz as any).start_slide_enabled,
+      reveal: (key) => operatorRevealResults && !!operatorRevealRounds[key],
+      intermediate: (key) => !!blockOf(key)?.show_intermediate_results,
+      finalResults: (loadedQuiz as any).show_intermediate_results_at_end !== false,
+      concertSeconds: $concertSetup.enabled ? concertTotal(concertDurations, keys) : 0
+    });
+  });
 
-  function estimatePhoneGameSeconds(): number {
-    if (!loadedQuiz) return 0;
-    const qs = loadedQuiz.questions ?? [];
-    const blocks = loadedQuiz.blocks ?? [];
-    const blockOf = (q: any) => q.block_id ? blocks.find((b: any) => b.id === q.block_id) : loadedQuiz.no_block_settings;
-    const total = qs.reduce((sum: number, q: any) => sum + Math.max(1, Number(blockOf(q)?.answer_time ?? 15000) / 1000), 0);
-    const roundKeys = [...new Set(qs.map((q: any) => q.block_id ?? "__main__"))];
-    const selectedRevealQuestions = operatorRevealResults
-      ? qs.filter((q: any) => !!operatorRevealRounds[q.block_id ?? "__main__"]).length
-      : 0;
-    const selectedRevealRounds = operatorRevealResults
-      ? roundKeys.filter((key: string) => !!operatorRevealRounds[key]).length
-      : 0;
-    return total + qs.length * 5 + selectedRevealQuestions * 6 + selectedRevealRounds * 15;
-  }
-
-  const estimatedPhoneGameTime = $derived(formatApproxTime(estimatePhoneGameSeconds()));
+  const estimatedPhoneGameTime = $derived(formatApproxTime(phoneEstimate.seconds));
 
   function phoneModeRules() {
     if (phoneGameMode === "speed") return [
@@ -442,7 +442,7 @@
       </div>
       <div class="projector-help"><h3>🖥 Экран игры</h3><p>Для второго экрана в Windows включите <b>Расширение этих экранов</b>: <b>Параметры → Система → Дисплей → Несколько дисплеев → Расширить эти экраны</b>. Если экран не включён заранее, он откроется автоматически при запуске игры. Единственная кнопка «Включить экран» находится внизу; при необходимости перенесите окно на второй экран и нажмите <b>F11</b>.</p></div>
       <p class="hint">{status}</p>
-      {#if loadedQuiz}<div class="game-time-estimate" role="status"><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedPhoneGameTime}</strong><span>Расчёт учитывает вопросы пака, их время на ответ и выбранные настройки показа результатов. Фактическое время может немного отличаться.</span></div></div>{/if}
+      {#if loadedQuiz}<div class="game-time-estimate" role="status" title={describeParts(phoneEstimate)}><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedPhoneGameTime}</strong><span>Расчёт учитывает таймеры, аудио и видео, подводки, показ ответов, таблицы и концерт. Наведите курсор, чтобы увидеть, из чего складывается время. Фактическое время может немного отличаться.</span></div></div>{/if}
       <div class="operator-action-bar" data-tour="phones-actions" aria-label="Основные действия ведущего">
         <button class="btn" onclick={openWindowsDisplaySettings}>⚙ Настройки Windows</button><button class="btn operator-projector" onclick={openPhoneProjector}>🖥 Включить экран</button><ProjectorFullscreenButton />
         <button class="btn" onclick={exportPhoneHostScript} disabled={!loadedQuiz}>📄 Сценарий для ведущего</button>

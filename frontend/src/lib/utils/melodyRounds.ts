@@ -102,6 +102,8 @@ export interface MelodyBoardView {
   /** The team that chooses the next note */
   chooserTeamId: string | null;
   categories: { name: string; cells: { id: string; price: number; used: boolean }[] }[];
+  /** the questions are mixed: the operator does not see the prices before the choice */
+  hidePrices?: boolean;
 }
 
 type Step = { kind: "intro" | "rules" | "question" | "board" | "marathon" | "round_end"; round: number; question: number };
@@ -227,6 +229,8 @@ export class MelodyRoundsEngine {
   private _buzzed: string | null = null;
   private _result: RoundResult | null = null;
   private _paused = false;
+  private _shuffleCategories = false;
+  private _cellOrder = new Map<string, string[]>();
   private _shuffleMarathon = false;
   /** v1.15 board rounds: the notes already played, the team that chooses, the number of questions asked in the game */
   private _used = new Set<string>();
@@ -260,7 +264,8 @@ export class MelodyRoundsEngine {
       else for (let question = 0; question < count; question++) this.steps.push({ kind: "question", round: roundIndex, question });
       this.totalQuestions += count;
       // the standings after a round (the last round has the final results instead)
-      if (roundIndex < this.rounds.length - 1) this.steps.push({ kind: "round_end", round: roundIndex, question: -1 });
+      // the picture of the tour is shown once more when it ends, after the last tour too
+      if (roundIndex < this.rounds.length - 1 || round.intro_image) this.steps.push({ kind: "round_end", round: roundIndex, question: -1 });
     }
     this._teams = teams.map((team) => ({ id: team.id, name: team.name, score: 0, streak: 0, correct: 0, out: false }));
     this._chooser = this._teams[0]?.id ?? null;
@@ -488,6 +493,21 @@ export class MelodyRoundsEngine {
   /** marathon: mix the melodies of all players before the round (call before start) */
   setShuffleMarathon(value: boolean) { this._shuffleMarathon = value; }
 
+  /** categories: mix the questions inside every category and hide the prices on the board (call before start) */
+  setShuffleCategories(value: boolean) { this._shuffleCategories = value; this._cellOrder.clear(); }
+
+  /** The order of the questions of a category on the board: mixed once for the game. */
+  private boardOrder(key: string, items: MelodyItem[]): MelodyItem[] {
+    if (!this._shuffleCategories) return items;
+    let order = this._cellOrder.get(key);
+    if (!order) {
+      order = items.map((item) => item.id);
+      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      this._cellOrder.set(key, order);
+    }
+    return order.map((id) => items.find((item) => item.id === id)!).filter(Boolean);
+  }
+
   /** The pause stops the whole game, in any step of it. */
   pause(value: boolean) {
     if (this._phase !== "lobby" && this._phase !== "finished") this._paused = value;
@@ -680,8 +700,9 @@ export class MelodyRoundsEngine {
       if (round.mechanic === "categories") {
         extra.board = {
           chooserTeamId: this._chooser,
+          hidePrices: this._shuffleCategories,
           categories: round.groups
-            .map((group) => ({ name: group.name.trim(), cells: group.items.filter((item) => isPlayableItem(round.mechanic, item)).map((item) => ({ id: item.id, price: num(item.fields, "price", 100), used: this._used.has(item.id) })) }))
+            .map((group) => ({ name: group.name.trim(), cells: this.boardOrder(`${step.round}:${round.groups.indexOf(group)}`, group.items.filter((item) => isPlayableItem(round.mechanic, item))).map((item) => ({ id: item.id, price: num(item.fields, "price", 100), used: this._used.has(item.id) })) }))
             .filter((category) => category.cells.length > 0)
         };
         if (!this._prepared) extra.questionIndex = Math.min(this._used.size, Math.max(0, extra.questionCount - 1));

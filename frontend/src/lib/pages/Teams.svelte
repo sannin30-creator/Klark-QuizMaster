@@ -11,6 +11,7 @@
   import ConcertOperatorPanel from "$components/ConcertOperatorPanel.svelte";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
   import ConcertStartButton from "$components/ConcertStartButton.svelte";
+  import { describeParts, estimateQuiz, formatApproxTime as formatTime, measureConcert, concertTotal, type Estimate } from "$lib/utils/gameDuration";
   import { closeConcertUrls, concertBreakLabel, concertSetup, findConcertBreak, openConcertPayload, type ConcertPayload } from "$stores/concertStore";
   import { QuestionType, type Question } from "$api/models";
   import { decorationMotion, screenTimelineMs } from "$lib/utils/themeMotion";
@@ -804,23 +805,53 @@
       }
       return total + roundCount * 20 + (showRoundResultsAtEnd ? 20 : 0);
     }
-    let total = qs.reduce((sum, q) => sum + answerSeconds(q) + mediaSeconds(q) + revealSeconds(q), 0);
-    // Operator/team answer handling is not timed exactly; include a modest allowance.
-    total += qs.length * (mode === "standard" ? Math.max(5, teams.length * 8) : 5);
-    // Short question-only express reviews can be enabled for selected rounds in live modes.
-    if (operatorExpressRepeatEnabled) {
-      total += roundKeys.reduce((sum, key) => sum + (operatorExpressRepeatRounds[key] ? qs.filter((q) => (q.block_id ?? "__main__") === key).length * 5 : 0), 0);
-    }
-    // Round introductions and transitions; the selected settings are evaluated per round.
-    total += roundCount * 20;
-    if (operatorIntermediateResults) {
-      total += roundKeys.filter((key) => !!operatorIntermediateRounds[key]).length * 20;
-    }
-    if (showRoundResultsAtEnd) total += roundCount * 15 + 20;
-    return total;
+    return 0;
   }
 
-  const estimatedGameTime = $derived(formatApproxTime(estimateGameSeconds()));
+  // How long each concert number lasts: the length of its video or music.
+  let concertDurations = $state<Record<string, number>>({});
+  $effect(() => {
+    const setup = $concertSetup;
+    let alive = true;
+    void measureConcert(setup).then((value) => { if (alive) concertDurations = value; });
+    return () => { alive = false; };
+  });
+
+  /** The time of the game, made up of parts (the same model is used by every kind of game). */
+  const gameEstimate = $derived.by((): Estimate => {
+    const qs = questions ?? [];
+    const keys = [...new Set(qs.map((q) => q.block_id ?? "__main__"))];
+    const concert = $concertSetup.enabled ? concertTotal(concertDurations, keys.filter((key) => key !== "__main__")) : 0;
+    if (mode === "paper") {
+      const seconds = estimateGameSeconds();
+      return { seconds: seconds + concert, parts: [{ label: "Игра с бланками (ответы, проверка, итоги)", seconds }, ...(concert ? [{ label: "Концерт", seconds: concert }] : [])] };
+    }
+    const toTour = (block: any) => ({ answerSeconds: Math.max(1, Number(block?.answer_time ?? 15000) / 1000), introText: String(block?.intro_text ?? ""), hasIntroImage: !!block?.intro_image });
+    const tours: Record<string, ReturnType<typeof toTour>> = { __main__: toTour(quizNoTourSettings) };
+    for (const block of quizBlocks ?? []) tours[block.id] = toTour(block);
+    return estimateQuiz({
+      mode: mode === "first" ? "first" : "standard",
+      teams: teams.length,
+      tours,
+      questions: qs.map((q) => ({
+        block: q.block_id ?? null, text: q.text ?? "",
+        audioSeconds: (questionAudioMs(q) ?? 0) / 1000 || null, hasAudio: !!q.audio,
+        videoSeconds: q.video?.duration_ms ? q.video.duration_ms / 1000 : null, hasVideo: !!q.video,
+        revealAudioSeconds: q.reveal_audio?.duration_ms ? q.reveal_audio.duration_ms / 1000 : null, hasRevealAudio: !!q.reveal_audio,
+        revealVideoSeconds: q.reveal_video?.duration_ms ? q.reveal_video.duration_ms / 1000 : null, hasRevealVideo: !!q.reveal_video,
+        commentSeconds: q.reveal_comment_enabled && q.reveal_comment?.trim() ? Math.max(1, Number(q.reveal_comment_duration ?? 5)) : 0
+      })),
+      startSlide: !!quizStartText || !!quizStartImageUuid,
+      reveal: (key) => operatorRevealResults && !!operatorRevealRounds[key],
+      revealByOperator: !revealAuto,
+      intermediate: (key) => operatorIntermediateResults && !!operatorIntermediateRounds[key],
+      express: (key) => operatorExpressRepeatEnabled && !!operatorExpressRepeatRounds[key],
+      finalResults: showRoundResultsAtEnd,
+      concertSeconds: concert
+    });
+  });
+
+  const estimatedGameTime = $derived(formatTime(gameEstimate.seconds));
 
   function modeRules(): string[] {
     if (mode === "first") return [
@@ -4423,7 +4454,7 @@
           </section>
         </div>
       {/if}
-      <div class="game-time-estimate" role="status" data-tour="teams-estimate"><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedGameTime}</strong><span>Расчёт учитывает время на ответы, аудио/видео, выбранные туры показа правильных ответов, промежуточные таблицы, экспресс-повторы и проверку бланков. Фактическое время может немного отличаться.</span></div></div>
+      <div class="game-time-estimate" role="status" data-tour="teams-estimate" title={describeParts(gameEstimate)}><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedGameTime}</strong><span>Расчёт учитывает вопросы и таймеры, длину аудио и видео, проверку ответов, показ правильных ответов, подводки к турам, промежуточные таблицы, экспресс-повторы, концерт и итоги. Наведите курсор, чтобы увидеть, из чего складывается время. Фактическое время может немного отличаться.</span></div></div>
       <div class="start-actions" data-tour="teams-start"><button class="btn host-script-btn" onclick={exportCurrentGameScript} disabled={questions.length === 0}>📄 Сценарий игры</button><button class="start btn" onclick={startGame} disabled={questions.length === 0}><Play /> ▶ Запустить игру</button></div>
       {/if}
     </section>

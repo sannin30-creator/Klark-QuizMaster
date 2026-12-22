@@ -2,6 +2,7 @@
      (title, intro, picture, background music, theme, rules of the mechanic) and then fills it with questions. The form of a question is
      built from the description of the mechanic (utils/melodyMechanics.ts): the most important first, then the answer, then the extras. -->
 <script lang="ts">
+  import { describeParts, estimateMelody, formatApproxTime } from "$lib/utils/gameDuration";
   import PackAssetsButton from "$components/editor/PackAssetsButton.svelte";
   import AdminAccess from "$components/editor/AdminAccess.svelte";
   // Background music of the editor, the same as when a quiz is made. It is quieter while the author listens to a fragment.
@@ -95,6 +96,8 @@
     }
     return null;
   });
+  // the time of the game for four teams, to see it while the pack is put together
+  const packEstimate = $derived(estimateMelody({ pack: $melodyPackV2, teams: 4 }));
   const settingsRound = $derived($melodyPackV2.rounds.find((round) => round.id === roundSettingsId) ?? null);
   const totalItems = $derived(countItems($melodyPackV2));
   const sizeBytes = $derived(estimatePackSize($melodyPackV2, $mediaStore, $imageStore));
@@ -378,6 +381,11 @@
     setField(itemId, def.key, media.uuid);
   }
 
+  async function pickStartImage() {
+    const image = await selectImage();
+    if (image) update((pack) => { pack.start_image = image.uuid; });
+  }
+
   async function pickRoundMedia(round: MelodyRound, what: "image" | "audio") {
     if (what === "image") {
       const image = await selectImage();
@@ -523,6 +531,7 @@
     <aside class="side">
       <section class="card">
         <h2>🎵 {$melodyPackV2.name.trim() || "Новая игра «Угадай мелодию»"}</h2>
+          <p class="hint" title={describeParts(packEstimate)}>⏱ Примерное время игры (4 команды): <strong>{formatApproxTime(packEstimate.seconds)}</strong></p>
         <div class="stat-row">
           <span>Вопросов</span>
           <b class:over={totalItems > $melodyPackV2.max_questions}>{totalItems} из {$melodyPackV2.max_questions}</b>
@@ -771,6 +780,12 @@
     <label class="field"><span class="fname">Описание</span>
       <input class="input" maxlength="150" bind:value={$melodyPackV2.description} placeholder="Кратко об игре" />
     </label>
+    <div class="field"><span class="fname">Заставка в начале игры (картинка)</span>
+      <div class="row">
+        <button class="btn" type="button" onclick={pickStartImage}>{$melodyPackV2.start_image ? "🖼 Заменить" : "🖼 Выбрать картинку"}</button>
+        {#if $melodyPackV2.start_image}<span class="media-name">{imageName($melodyPackV2.start_image)}</span><button class="btn" type="button" onclick={() => update((pack) => { pack.start_image = null; })}>Убрать</button>{/if}
+      </div>
+    </div>
     <label class="field"><span class="fname">Максимум игроков <HelpTooltip id="melody-max-players" text={`От ${MIN_MAX_PLAYERS} до ${MAX_MAX_PLAYERS}. Как в викторине: больше участников подключиться не сможет.`} /></span>
       <input class="input num" type="number" min={MIN_MAX_PLAYERS} max={MAX_MAX_PLAYERS} bind:value={$melodyPackV2.max_players} onchange={normalizeGameSettings} />
     </label>

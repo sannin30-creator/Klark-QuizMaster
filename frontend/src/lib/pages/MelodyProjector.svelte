@@ -43,6 +43,7 @@
   $effect(() => { installThemeFont(theme); });
 
   const concert = $derived((state as (MelodyProjectorState & { concert?: (ConcertPayload & { paused: boolean }) | null }) | null)?.concert ?? null);
+  const splash = $derived((state as (MelodyProjectorState & { splashUrl?: string | null }) | null)?.splashUrl ?? null);
   const musicOn = $derived(!concert && (!state || state.phase === "lobby" || state.phase === "finished"));
   $effect(() => {
     if (!music) return;
@@ -101,6 +102,10 @@
     <div class="pause-over"><p class="kicker">ИГРА ПРИОСТАНОВЛЕНА</p><h1>ПАУЗА</h1><p class="sub">Ожидайте продолжения игры</p></div>
   {/if}
 
+  {#if splash}
+    <div class="splash"><img src={splash} alt="" /></div>
+  {/if}
+
   <section class="stage">
     {#if !state}
       <p class="kicker">KLARK.QUIZMASTER</p>
@@ -117,6 +122,7 @@
       <p class="sub intro-text">{state.rounds.rulesText}</p>
       <p class="sub">Вопросов в туре: <b>{state.rounds.questionCount}</b></p>
     {:else if state.phase === "round_end" && state.rounds}
+      {#if state.rounds.introImageUrl}<img class="intro-image" class:intro-image--small={!!state.results} src={state.rounds.introImageUrl} alt="" />{/if}
       {#if state.results}
         <div class="results-wrap"><IntermediateResultsTable participants={state.results.participants} rounds={state.results.rounds} participantLabel={state.results.label ?? "Название команды"} /></div>
       {:else}
@@ -250,6 +256,9 @@
   .pause-over { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: .4rem; background: rgba(0, 0, 0, .45); backdrop-filter: blur(8px); color: var(--quiz-theme-text, #fff); }
   .pause-over h1, .pause-title { font-size: clamp(5rem, 14vw, 11rem); margin: .1em; }
   .results-wrap { width: min(92vw, 1400px); max-height: 88vh; overflow: auto; }
+  .intro-image--small { max-height: 22vh; }
+  .splash { position: fixed; inset: 0; z-index: 8; background: #000; }
+  .splash img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .qimg { max-width: min(70vw, 900px); max-height: 38vh; object-fit: contain; border-radius: 1rem; box-shadow: 0 1rem 3rem #0008; }
   .clip { position: fixed; inset: 0; z-index: 6; background: #000; }
   .clip__video { width: 100%; height: 100%; object-fit: contain; display: block; }

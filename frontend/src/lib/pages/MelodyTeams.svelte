@@ -25,6 +25,7 @@
   import { AUTO_TOUR_THEME, melodyTourThemes, tourThemeId } from "$lib/utils/melodyTourThemes";
   import { buildMelodyHostScript } from "$lib/utils/melodyHostScript";
   import IntermediateResultsTable from "$components/IntermediateResultsTable.svelte";
+  import { describeParts, estimateMelody, formatApproxTime, measureConcert, mediaSeconds } from "$lib/utils/gameDuration";
   import ConcertSetupModal from "$components/ConcertSetupModal.svelte";
   import ConcertStartButton from "$components/ConcertStartButton.svelte";
   import ConcertOperatorPanel from "$components/ConcertOperatorPanel.svelte";
@@ -95,6 +96,7 @@
   function resultsFor(state: MelodyState | null) {
     if (!state || state.phase !== "round_end" || !state.extra || !intermediateOn) return null;
     const blocks = concertBlocks();
+    if (state.extra.roundIndex >= blocks.length - 1) return null; // after the last tour come the final results
     if (intermediateRounds[blocks[state.extra.roundIndex]?.id ?? ""] === false) return null;
     const rounds = Array.from({ length: state.extra.roundIndex + 1 }, (_, k) => ({
       name: blocks[k]?.name ?? `Тур ${k + 1}`,
@@ -102,6 +104,23 @@
     }));
     return { label: phones ? "Игрок" : "Название команды", participants: state.teams.map((team) => ({ id: team.id, name: team.name, score: team.score })), rounds };
   }
+
+  // ---- approximate time of the game -----------------------------------------------------------------------------------
+  let concertDurations = $state<Record<string, number>>({});
+  $effect(() => {
+    const setup = $concertSetup;
+    let alive = true;
+    void measureConcert(setup).then((value) => { if (alive) concertDurations = value; });
+    return () => { alive = false; };
+  });
+  let recordings = $state<Record<string, number>>({});
+  $effect(() => {
+    const media = $mediaStore;
+    let alive = true;
+    void Promise.all(media.filter((item) => item.mime !== "audio/midi").map(async (item) => [item.uuid, await mediaSeconds(item.blob, item.kind === "video" ? "video" : "audio")] as const))
+      .then((list) => { if (alive) recordings = Object.fromEntries(list.filter((entry): entry is readonly [string, number] => entry[1] !== null)); });
+    return () => { alive = false; };
+  });
 
   function startConcert(blockId: string) {
     const item = findConcertBreak(blockId);
@@ -151,6 +170,9 @@
   }
   let autoNext = $state(false);
   let shuffleMarathon = $state(false);
+  let shuffleCategories = $state(false);
+  // the opening screen of the game: the picture of the pack stays until the operator starts
+  let splashUrl = $state<string | null>(null);
   // intermediate results (the table of points) after the chosen tours, as in the quiz
   let intermediateOn = $state(true);
   let intermediateRounds = $state<Record<string, boolean>>({});
@@ -298,6 +320,9 @@
       const players = phones ? namedPlayers.map((item) => ({ id: String(item.id), name: item.name })) : teams.map((team) => ({ id: team.id, name: team.name.trim() }));
       engine = useRounds && packV2 ? new MelodyRoundsEngine(packV2, players) : new MelodyEngine(pack, players);
       if (engine instanceof MelodyRoundsEngine) engine.setShuffleMarathon(shuffleMarathon);
+      if (engine instanceof MelodyRoundsEngine) engine.setShuffleCategories(shuffleCategories);
+      if (splashUrl) URL.revokeObjectURL(splashUrl);
+      splashUrl = imageUrlOf(packV2?.start_image ?? null);
       engine.start();
       concertDoneIds = [];
       roundScoreSnapshots = {};
@@ -345,7 +370,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { results: resultsFor(view), ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { splashUrl, results: resultsFor(view), ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -394,6 +419,15 @@
     else { el.pause(); try { el.currentTime = 0; } catch { /* nothing to rewind */ } }
   });
 
+  function closeSplash() {
+    if (!splashUrl) return;
+    const url = splashUrl;
+    splashUrl = null;
+    broadcast();
+    // the projector gets the new state first
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function togglePause() { if (engine && view) { engine.pause(!view.paused); refresh(); } }
   function skip() { engine?.skip(); refresh(); }
   function next() {
@@ -414,6 +448,7 @@
 
   function resetGame() {
     window.dispatchEvent(new Event("klark-menu-music-start"));
+    if (splashUrl) { URL.revokeObjectURL(splashUrl); splashUrl = null; }
     concertPayload = null; closeConcertUrls();
     engine = null;
     view = null;
@@ -786,7 +821,7 @@
   // ---- keyboard ----------------------------------------------------------------------------------------------------
 
   function onKeydown(event: KeyboardEvent) {
-    if (view?.paused) return;
+    if (view?.paused || splashUrl) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
     if (!view || concertPayload) return;
@@ -798,6 +833,14 @@
       else if (event.key === "Backspace" || event.key === "Delete") { event.preventDefault(); judge(false); }
     } else if (event.key === " " && (view.phase === "ready")) { event.preventDefault(); play(); }
   }
+  const gameEstimate = $derived(packV2 ? estimateMelody({
+    pack: packV2,
+    teams: phones ? namedPlayers.length || 4 : teams.length,
+    autoNext,
+    intermediate: (id) => intermediateOn && intermediateRounds[id] !== false,
+    concert: $concertSetup.enabled ? concertDurations : undefined,
+    recordings
+  }) : null);
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -880,6 +923,9 @@
           </div>
         {/if}
       {/if}
+      {#if useRounds && packV2?.rounds.some((round) => round.mechanic === "categories")}
+        <label class="check"><input type="checkbox" bind:checked={shuffleCategories} /> Музыкальные категории: перемешать вопросы внутри категорий (на поле не видно, на сколько баллов вопрос)</label>
+      {/if}
       {#if marathonInPack}
         <label class="check"><input type="checkbox" bind:checked={shuffleMarathon} /> Марафон: перемешать песни всех игроков (каждому выпадают случайные песни из общего набора, без повторов, в прежнем количестве)</label>
       {/if}
@@ -889,6 +935,9 @@
         <button type="button" class="btn" onclick={() => (concertVisible = true)} disabled={!pack}>🎤 Режим концерта{$concertSetup.enabled ? " · включён" : ""}</button>
       </div>
 
+      {#if gameEstimate}
+        <p class="hint time-estimate" role="status" title={describeParts(gameEstimate)}>⏱ <strong>Примерное время игры: {formatApproxTime(gameEstimate.seconds)}</strong> (наведите курсор, чтобы увидеть, из чего складывается)</p>
+      {/if}
       <div class="row"><button class="btn btn--primary start" onclick={startGame} disabled={!pack || (phones && namedPlayers.length === 0)}>▶ Начать игру</button></div>
     </section>
 
@@ -915,7 +964,10 @@
       {#if !concertPayload}
         <div class="row pause-row"><button class="btn" class:btn--primary={view.paused} onclick={togglePause}>{view.paused ? "▶ Продолжить игру" : "⏸ Пауза"}</button>{#if view.paused}<span class="hint">Игра на паузе: на втором экране показана пауза, таймеры и звук остановлены.</span>{/if}</div>
       {/if}
-      <div class="game-body" inert={view.paused}>
+      {#if splashUrl}
+        <div class="row"><button class="btn btn--primary big" onclick={closeSplash}>▶ Начать игру</button><span class="hint">На втором экране показана заставка игры.</span></div>
+      {/if}
+      <div class="game-body" inert={view.paused || !!splashUrl}>
       {#if view.song && view.phase !== "reveal"}
         <div class="secret" title="Это видите только вы">🤫 Ответ: <b>{view.song.title}</b>{#if view.song.artist.trim()} · {view.song.artist}{/if}{#if view.song.extra_answers.length} <small>(также: {view.song.extra_answers.join("; ")})</small>{/if}</div>
       {/if}
@@ -1008,7 +1060,7 @@
             <div class="board-op-row">
               <b>{category.name || "Категория"}</b>
               {#each category.cells as cell (cell.id)}
-                <button class="btn" disabled={cell.used} onclick={() => pickCell(cell.id)}>{cell.used ? "—" : cell.price}</button>
+                <button class="btn" disabled={cell.used} onclick={() => pickCell(cell.id)}>{cell.used ? "—" : board.hidePrices ? "♪" : cell.price}</button>
               {/each}
             </div>
           {/each}

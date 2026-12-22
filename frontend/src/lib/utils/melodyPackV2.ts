@@ -52,6 +52,8 @@ export interface MelodyPackV2 {
   max_players: number;
   max_questions: number;
   filtering: NameFiltering;
+  /** uuid of the picture shown as the opening screen of the game */
+  start_image?: string | null;
   rounds: MelodyRound[];
 }
 
@@ -60,7 +62,7 @@ export interface MelodyPackV2 {
 export function createPackDefaults(): MelodyPackV2 {
   return {
     name: "", description: "", author_nick: "", max_players: DEFAULT_MAX_PLAYERS, max_questions: DEFAULT_MAX_QUESTIONS,
-    filtering: NameFiltering.Medium, rounds: []
+    filtering: NameFiltering.Medium, start_image: null, rounds: []
   };
 }
 
@@ -108,6 +110,7 @@ function fieldDefsOf(round: MelodyRound): FieldDef[] {
 export function collectUsed(pack: MelodyPackV2): { media: Set<string>; images: Set<string> } {
   const media = new Set<string>();
   const images = new Set<string>();
+  if (pack.start_image) images.add(pack.start_image);
   for (const round of pack.rounds) {
     if (round.background_audio) media.add(round.background_audio);
     if (round.intro_image) images.add(round.intro_image);
@@ -299,6 +302,7 @@ const fileSchemaV2 = z.object({
   max_players: z.number().int().min(MIN_MAX_PLAYERS).max(MAX_MAX_PLAYERS).default(DEFAULT_MAX_PLAYERS),
   max_questions: z.number().int().min(MIN_MAX_QUESTIONS).max(MELODY_MAX_QUESTIONS).default(DEFAULT_MAX_QUESTIONS),
   filtering: z.string().default(NameFiltering.Medium),
+  start_image: z.string().nullable().default(null),
   rounds: z.array(roundSchema).default([]),
   images: z.array(z.object({ uuid: z.string(), name: z.string(), size: z.number(), type: z.string() })).default([]),
   media: z.array(z.object({ uuid: z.string(), name: z.string(), size: z.number(), type: z.string(), kind: z.enum(["audio", "video"]) })).default([])
@@ -370,6 +374,7 @@ export async function readMelodyArchive(file: Blob): Promise<MelodyPackV2> {
         pack = {
           name: parsed.name, description: parsed.description, author_nick: parsed.author_nick, max_players: parsed.max_players,
           max_questions: parsed.max_questions,
+          start_image: parsed.start_image,
           filtering: (Object.values(NameFiltering) as string[]).includes(parsed.filtering) ? (parsed.filtering as NameFiltering) : NameFiltering.Medium,
           rounds: parsed.rounds as MelodyRound[]
         };

@@ -17,6 +17,8 @@
   import socketContext from "$lib/context/socket";
   import JoinQr from "$components/game/JoinQr.svelte";
   import { errorDialog } from "$stores/dialogStore.svelte.ts";
+  import { concertSetup } from "$stores/concertStore";
+  import { concertTotal, describeParts, estimateQuiz, formatApproxTime, measureConcert, quizFromPack, type Estimate } from "$lib/utils/gameDuration";
 
   interface Props {
     gameData: GameData;
@@ -40,40 +42,28 @@
       errorDialog("Не удалось запустить игру", e instanceof Error ? e.message : "Локальное соединение с сервером ещё не готово. Попробуйте ещё раз через секунду.");
     }
   }
-  function formatApproxTime(totalSeconds: number): string {
-    const minutes = Math.max(1, Math.round(totalSeconds / 60));
-    if (minutes < 60) return `около ${minutes} мин.`;
-    const h = Math.floor(minutes / 60); const m = minutes % 60;
-    return m ? `около ${h} ч. ${m} мин.` : `около ${h} ч.`;
-  }
-
-  const estimatedGameTime = $derived.by(() => {
-    const qs = gameData.config.questions ?? [];
-    const blocks = gameData.config.blocks ?? [];
-    const blockIds = new Set(qs.map((q: any) => q.block_id ?? "__main__"));
-    const total = qs.reduce((sum: number, q: any) => {
-      const block = q.block_id ? blocks.find((b: any) => b.id === q.block_id) : gameData.config.no_block_settings;
-      // Use effective settings for each round. Media playback, operator transitions,
-      // and the selected answer-review behavior are all part of the estimate.
-      const answerSeconds = Math.max(1, Number(block?.answer_time ?? gameData.config.no_block_settings?.answer_time ?? 15000) / 1000);
-      const mediaSeconds = q.video ? 20 : q.audio ? 5 : 0;
-      const revealMediaSeconds = q.reveal_video ? 15 : q.reveal_audio ? 5 : 0;
-      const revealSeconds = block?.show_correct_answers
-        ? Math.max(3, Number(q.reveal_comment_duration ?? 5)) + revealMediaSeconds
-        : 0;
-      return sum + answerSeconds + mediaSeconds + revealSeconds + 8;
-    }, 0);
-    // Include round introductions, selected intermediate tables, and final results.
-    const roundOverhead = [...blockIds].reduce((sum, id) => {
-      const block = id === "__main__" ? gameData.config.no_block_settings : blocks.find((b: any) => b.id === id);
-      const introMediaSeconds = block?.intro_image ? 3 : 0;
-      return sum + 20 + introMediaSeconds + (block?.show_intermediate_results ? 20 : 0);
-    }, 0);
-    const startOverhead = gameData.config.start_slide_enabled ? 15 : 0;
-    const phoneOverhead = gameData.config.phone_game_mode ? 30 : 0;
-    const finalResultsOverhead = gameData.config.show_intermediate_results_at_end !== false ? 20 : 0;
-    return formatApproxTime(total + roundOverhead + startOverhead + phoneOverhead + finalResultsOverhead);
+  let concertDurations = $state<Record<string, number>>({});
+  $effect(() => {
+    const setup = $concertSetup;
+    let alive = true;
+    void measureConcert(setup).then((value) => { if (alive) concertDurations = value; });
+    return () => { alive = false; };
   });
+  const lobbyEstimate = $derived.by((): Estimate => {
+    const config: any = gameData.config;
+    const data = quizFromPack(config.questions ?? [], config.blocks ?? [], config.no_block_settings);
+    const keys = [...new Set(data.questions.map((q) => q.block ?? "__main__"))];
+    const blockOf = (key: string): any => (config.blocks ?? []).find((b: any) => b.id === key) ?? config.no_block_settings;
+    return estimateQuiz({
+      ...data, mode: config.phone_game_mode ? "phones" : "lobby", speed: config.phone_game_mode === "speed", teams: players.length || 10,
+      startSlide: !!config.start_slide_enabled,
+      reveal: (key) => !!blockOf(key)?.show_correct_answers,
+      intermediate: (key) => !!blockOf(key)?.show_intermediate_results,
+      finalResults: config.show_intermediate_results_at_end !== false,
+      concertSeconds: $concertSetup.enabled ? concertTotal(concertDurations, keys) : 0
+    });
+  });
+  const estimatedGameTime = $derived(formatApproxTime(lobbyEstimate.seconds));
 
   function openProjector() {
     try { localStorage.setItem("klark-quizmaster-online-game", JSON.stringify({ gameData, gameState, players, scores, question: null, timerMs: 0, answeredPlayers: [] })); } catch {}
@@ -98,7 +88,7 @@
 
 
 
-    <div class="game-time-estimate" role="status"><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedGameTime}</strong><span>Расчёт учитывает настройки раундов, медиа, показ ответов и таблицы результатов. Фактическое время зависит от темпа ведущего и участников.</span></div></div>
+    <div class="game-time-estimate" role="status" title={describeParts(lobbyEstimate)}><div class="game-time-estimate__icon">⏱</div><div><strong>Примерное время игры: {estimatedGameTime}</strong><span>Расчёт учитывает настройки раундов, медиа, показ ответов и таблицы результатов. Фактическое время зависит от темпа ведущего и участников.</span></div></div>
 
     <div class="btn-row btn-row--fill actions sticky-actions">
       <button class="btn" onclick={openProjector}>🖥 Включить экран</button><ProjectorFullscreenButton />
