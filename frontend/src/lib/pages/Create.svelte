@@ -1,4 +1,11 @@
 <script lang="ts">
+  import { autosave } from "$lib/utils/draft";
+  import { onMount as onDraftMount } from "svelte";
+  import { get as readStore } from "svelte/store";
+  import { createData as draftData, setCreateData as restoreDraft } from "$stores/createStore";
+  onDraftMount(() => autosave("quiz", draftData, (data) => !data.name?.trim() && !data.questions.some((question) => question.text?.trim()), (data) => restoreDraft(data)));
+  import QuizPreview from "$lib/components/editor/QuizPreview.svelte";
+  let previewing = $state(false);
   import GuideDialog from "$lib/components/GuideDialog.svelte";
   import { gameGuide } from "$lib/guides";
   import { Tween } from "svelte/motion";
@@ -420,7 +427,9 @@
     <div class="editor-wrapper">
       <div class="editor">
         {#if $activeQuestion !== null}
-          <QuestionEditor bind:question={$activeQuestion} />
+          <button class="btn" type="button" data-tour="q-preview" onclick={() => (previewing = true)}>👁 Как на проекторе</button>
+<QuestionEditor bind:question={$activeQuestion} />
+{#if previewing}<QuizPreview question={$activeQuestion} onClose={() => (previewing = false)} />{/if}
         {:else}
           <div class="editor__none">
             <h1>Выберите вопрос</h1>

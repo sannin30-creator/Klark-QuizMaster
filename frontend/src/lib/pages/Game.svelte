@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+  import { confirmDialog } from "$stores/dialogStore.svelte.ts";
   import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import {
     ServerEvent,
@@ -232,6 +233,11 @@
     } catch (e) {
       console.error("Error while attempting to ready", e);
     }
+  }
+
+  async function endGame() {
+    if (!(await confirmDialog("Завершить игру?", "Вы точно хотите закончить игру? Будут показаны итоги на текущий момент."))) return;
+    doHostAction(socket, HostAction.Finish);
   }
 
   function finalTableRounds() {
@@ -685,7 +691,7 @@
     <button class="btn media-play-operator" onclick={() => { projectorMediaBlocked = false; onlineProjectorChannel?.postMessage({ type: "projector-play-media" }); }}>▶ Воспроизвести медиа</button>
   {/if}
   {#if gameData?.host && gameState !== GameState.Lobby && gameState !== GameState.Finished}
-      <button class="btn finish-game" onclick={() => doHostAction(socket, HostAction.Finish)}>🏁 Завершить игру</button>
+      <button class="btn finish-game" onclick={endGame}>🏁 Завершить игру</button>
     {/if}
     {#if gameData?.host && gameState !== GameState.Lobby && gameState !== GameState.Finished}<button class="btn pause-game" onclick={() => doHostAction(socket, HostAction.TogglePause)}>⏸ {gameState === GameState.Paused ? "Продолжить игру" : "Пауза"}</button>{/if}
   {#if gameData?.host}
@@ -761,7 +767,7 @@
       <p class="host-next-hint">Ответы проверены, баллы начислены. Нажмите кнопку, когда готовы показать следующий вопрос.</p>
       {#if currentCorrectAnswer && question?.text === currentCorrectAnswer.question_text}<div class="host-next-correct-answer"><span>Правильный ответ</span><strong>{currentCorrectAnswer.correct_answers.join(", ")}</strong>{#if currentCorrectAnswer.reveal_comment_enabled && currentCorrectAnswer.reveal_comment?.trim()}<p>{currentCorrectAnswer.reveal_comment}</p>{/if}</div>{/if}
       <button class="btn next host-next-button" onclick={() => doHostAction(socket, HostAction.Next)}>Следующий вопрос →</button>
-      <button class="btn secondary" onclick={() => leave(socket, appState, gameData)}>🏁 Завершить игру</button>
+      <button class="btn secondary" onclick={endGame}>🏁 Завершить игру</button>
     </div>
   </main>
 {:else if gameData?.host}

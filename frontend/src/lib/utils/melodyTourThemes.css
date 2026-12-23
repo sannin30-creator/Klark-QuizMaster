@@ -33,3 +33,34 @@
 /* Категории: светящиеся клавиши музыкального автомата */
 .projector[data-tour="categories"]::before { inset: 1rem; border: 4px solid #2ee6e6; border-radius: 3rem; box-shadow: 0 0 2rem #2ee6e688, inset 0 0 2rem #2ee6e655; }
 .projector[data-tour="categories"] .note { border-radius: 0.3rem 0.3rem 1.2rem 1.2rem; box-shadow: 0 0 1.2rem #2ee6e6aa; color: #120526; }
+
+/* Объём: сцена с перспективой, пластинка с тонармом, клавиши, карточки */
+main.projector .stage { perspective: 1200px; }
+main.projector .deck { position: relative; display: grid; place-items: center; }
+main.projector .disc { rotate: x 36deg; box-shadow: 0 0.5rem 0 #050505, 0 2.2rem 2.5rem #000a; }
+main.projector:not([data-tour]) .disc, main.projector[data-tour="classic"] .disc { position: relative; animation: none; font-size: 0; background: conic-gradient(from 20deg, #0000, #ffffff40 30deg, #0000 75deg 180deg, #ffffff2b 215deg, #0000 260deg), repeating-radial-gradient(circle, #0b0b0d 0 2px, #222226 3px 4px); }
+main.projector .disc::before { content: none; }
+main.projector:not([data-tour]) .disc::before, main.projector[data-tour="classic"] .disc::before { content: "♫"; position: absolute; inset: 31%; display: grid; place-items: center; border-radius: 50%; font-size: 6vh; color: #3a1f05; background: radial-gradient(circle, #111 0 7%, #0000 8%), conic-gradient(#f2bd4c, #b8741d, #f2bd4c, #b8741d, #f2bd4c); }
+main.projector .disc--spin::before { animation: spin3d 1.8s linear infinite; }
+main.projector .arm { display: none; position: absolute; top: -4%; left: calc(50% + 12vh); width: 1.1vh; height: 17vh; border-radius: 1vh; background: linear-gradient(90deg, #777, #f4f4f4, #666); box-shadow: 1vh 1.5vh 1vh #0007; transform-origin: 50% 0; transform: rotate(-12deg); transition: transform 0.9s cubic-bezier(.3,1.3,.5,1); }
+main.projector .arm::before { content: ""; position: absolute; top: -1.6vh; left: -1.4vh; width: 4vh; height: 4vh; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #555); }
+main.projector .arm::after { content: ""; position: absolute; bottom: -2vh; left: -0.6vh; width: 2.4vh; height: 4vh; border-radius: 0.5vh; background: #c9342c; }
+main.projector:not([data-tour]) .arm, main.projector[data-tour="classic"] .arm { display: block; }
+main.projector .arm--on { transform: rotate(27deg); }
+main.projector .bar { height: 1.8vh; border-radius: 1vh; box-shadow: inset 0 0.4vh 0.8vh #0009; }
+main.projector .bar__fill { border-radius: 1vh; box-shadow: inset 0 0.6vh 0.4vh #fff6, inset 0 -0.6vh 0.6vh #0006; }
+main.projector .note:not(.note--used) { box-shadow: 0 0.8vh 0 #0007, 0 1.4vh 2vh #0008, inset 0 0.4vh 0 #fff8; animation: key-float 3s ease-in-out infinite; }
+main.projector .note:nth-child(even) { animation-delay: -1.5s; }
+main.projector .reveal { animation: flip-in 0.8s cubic-bezier(.2,.9,.3,1.15) both; }
+main.projector .cover { box-shadow: 0 2.5vh 4vh #000b; }
+main.projector .winner, main.projector .buzz { animation: drop-in 0.6s cubic-bezier(.2,1.4,.4,1) both; box-shadow: 0 1vh 0 #0006, 0 2vh 3vh #0007; }
+main.projector .final li { animation: flip-in 0.7s ease-out both; }
+main.projector .final li:nth-child(2) { animation-delay: 0.15s; }
+main.projector .final li:nth-child(n+3) { animation-delay: 0.3s; }
+main.projector .score { transition: translate 0.3s, box-shadow 0.3s; box-shadow: 0 0.6vh 0 #0006; }
+main.projector .score--buzz { translate: 0 -1.4vh; box-shadow: 0 2vh 2vh #0008; }
+@keyframes spin3d { to { transform: rotate(360deg); } }
+@keyframes key-float { 50% { translate: 0 -0.6vh; } }
+@keyframes flip-in { from { opacity: 0; transform: rotateX(-70deg) translateY(4vh); } to { opacity: 1; transform: none; } }
+@keyframes drop-in { from { opacity: 0; transform: translateZ(300px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { main.projector * { animation: none !important; transition: none !important; } }

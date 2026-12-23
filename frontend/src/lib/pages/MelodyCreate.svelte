@@ -2,6 +2,8 @@
      (title, intro, picture, background music, theme, rules of the mechanic) and then fills it with questions. The form of a question is
      built from the description of the mechanic (utils/melodyMechanics.ts): the most important first, then the answer, then the extras. -->
 <script lang="ts">
+  import { autosave } from "$lib/utils/draft";
+  import MelodyPreview from "$lib/components/editor/MelodyPreview.svelte";
   import { describeParts, estimateMelody, formatApproxTime } from "$lib/utils/gameDuration";
   import PackAssetsButton from "$components/editor/PackAssetsButton.svelte";
   import AdminAccess from "$components/editor/AdminAccess.svelte";
@@ -329,6 +331,59 @@
     if (activeItemId === item.id) activeItemId = null;
   }
 
+  onMount(() => autosave("melody", melodyPackV2, (pack) => !pack.rounds.length && !pack.name.trim(), (pack) => melodyPackV2.set(pack)));
+
+  let previewId = $state<string | null>(null);
+
+  function copyItem(round: MelodyRound, item: MelodyItem) {
+    if (limitReached()) return;
+    const copy: MelodyItem = { ...structuredClone($state.snapshot(item) as MelodyItem), id: createItem(round.mechanic, 0).id };
+    update((pack) => { const found = findItem(pack, item.id); if (found) found.group.items = found.group.items.toSpliced(found.index + 1, 0, copy); });
+    activeItemId = copy.id;
+  }
+
+  // Dragging a question with the mouse: it takes the place of the question it is dropped on
+  let dragged: { id: string; round: string } | null = null;
+  function dropOn(roundId: string, targetId: string) {
+    const moving = dragged;
+    dragged = null;
+    if (!moving || moving.round !== roundId || moving.id === targetId) return;
+    update((pack) => {
+      const from = findItem(pack, moving.id);
+      const to = findItem(pack, targetId);
+      if (!from || !to) return;
+      const item = from.group.items[from.index];
+      from.group.items = from.group.items.toSpliced(from.index, 1);
+      to.group.items = to.group.items.toSpliced(to.index, 0, item);
+    });
+  }
+
+  // Check of the pack before the game
+  let problems = $state<{ text: string; itemId: string | null }[] | null>(null);
+  function checkPack() {
+    const list: { text: string; itemId: string | null }[] = [];
+    const files = new Set($mediaStore.map((media) => media.uuid));
+    if (!$melodyPackV2.name.trim()) list.push({ text: "Не задано название игры", itemId: null });
+    if (!$melodyPackV2.rounds.length) list.push({ text: "В игре нет туров", itemId: null });
+    $melodyPackV2.rounds.forEach((round, r) => {
+      const def = getMechanic(round.mechanic);
+      const items = roundItems(round);
+      if (!items.length) list.push({ text: `Тур ${r + 1}: нет вопросов`, itemId: null });
+      items.forEach((item, i) => {
+        const add = (problem: string) => list.push({ text: `Тур ${r + 1}, вопрос ${i + 1}: ${problem}`, itemId: item.id });
+        for (const field of def.itemFields) {
+          if (field.showIf && (item.fields[field.showIf.key] === true) !== field.showIf.value) continue;
+          const value = item.fields[field.key];
+          const empty = value === null || value === undefined || (typeof value === "string" && !value.trim());
+          if (field.required && empty) add(`не заполнено «${field.label}»`);
+          else if (field.kind === "audio" && typeof value === "string" && value && !files.has(value)) add(`пропал файл «${field.label}»`);
+          if (field.key === "clip_seconds" && typeof value === "number" && value > 0 && value < 5) add(`слишком короткий фрагмент (${value} сек.)`);
+        }
+      });
+    });
+    problems = list;
+  }
+
   function moveItem(itemId: string, direction: -1 | 1) {
     update((pack) => {
       const found = findItem(pack, itemId);
@@ -512,23 +567,27 @@
   }
 
   const themeList = () => [...melodyTourThemes(), ...readSavedThemes()];
+  // Another question chosen: its settings are shown from the top
+  let editorEl = $state<HTMLElement>();
+  $effect(() => { void activeItemId; if (editorEl) editorEl.scrollTop = 0; });
 </script>
 
 <main class="melody-editor">
   <header class="top">
     <button class="btn btn--icon" onclick={appState.setHome}><Back /><span>Назад</span></button>
     <button class="btn btn--icon" onclick={openPack}><Import /><span>Открыть пак</span></button>
-    <button class="btn btn--icon" onclick={startSave}><Export /><span>Сохранить пак...</span></button>
+    <button data-tour="md-save" class="btn btn--icon" onclick={startSave}><Export /><span>Сохранить пак...</span></button>
     <button class="btn btn--icon" onclick={newPack}><span>＋ Новый пак</span></button>
     <button class="btn btn--icon" onclick={saveErrorLog}><span>🛠 Журнал ошибок</span></button>
     <button class="btn btn--icon" type="button" onclick={() => (guideVisible = true)} title="Пошаговая инструкция по созданию пака"><span>📘 Инструкция</span></button>
-    <button class="btn btn--icon" type="button" onclick={() => (gameSettingsVisible = true)}><span>⚙ Настройки игры</span></button>
+    <button data-tour="md-settings" class="btn btn--icon" type="button" onclick={() => (gameSettingsVisible = true)}><span>⚙ Настройки игры</span></button>
+    <button data-tour="md-check" class="btn btn--icon" type="button" onclick={checkPack}><span>✅ Проверить пак</span></button>
     {#if developerAccess}<PackAssetsButton accept=".quizler" />{/if}
   </header>
 
   <div class="layout">
     <!-- LEFT: counters and the rounds with their questions -->
-    <aside class="side">
+    <aside class="side" data-tour="md-side">
       <section class="card">
         <h2>🎵 {$melodyPackV2.name.trim() || "Новая игра «Угадай мелодию»"}</h2>
           <p class="hint" title={describeParts(packEstimate)}>⏱ Примерное время игры (4 команды): <strong>{formatApproxTime(packEstimate.seconds)}</strong></p>
@@ -546,7 +605,7 @@
             <p class="size-note">Очень большой пак (больше {formatBytes(MELODY_SIZE_DANGER)}): возможны долгая загрузка и ошибки на слабом компьютере. Рекомендуем сжать музыку.</p>
           {/if}
         </div>
-        <button class="btn btn--primary" onclick={() => (newRoundVisible = true)}>📁 Новый тур</button>
+        <button data-tour="md-round" class="btn btn--primary" onclick={() => (newRoundVisible = true)}>📁 Новый тур</button>
       </section>
 
       {#each $melodyPackV2.rounds as round, roundIndex (round.id)}
@@ -581,7 +640,7 @@
               {/if}
               <ul class="item-list">
                 {#each group.items as item, itemIndex (item.id)}
-                  <li class:active={activeItemId === item.id}>
+                  <li draggable="true" ondragstart={(event) => { dragged = { id: item.id, round: round.id }; event.dataTransfer?.setData("text/plain", item.id); }} ondragover={(event) => event.preventDefault()} ondrop={(event) => { event.preventDefault(); dropOn(round.id, item.id); }} class:active={activeItemId === item.id}>
                     <button class="item-pick" type="button" onclick={() => (activeItemId = item.id)}>
                       <span class="item-num">{itemIndex + 1}</span>
                       <span class="item-name">{itemCaption(round, item, itemIndex)}{#if typeof item.fields.price === "number"} <small>· {item.fields.price}</small>{/if}</span>
@@ -611,7 +670,7 @@
     </aside>
 
     <!-- RIGHT: the question that is chosen -->
-    <section class="editor">
+    <section class="editor" data-tour="md-editor" bind:this={editorEl}>
       {#if located}
         {@const round = located.round}
         {@const def = getMechanic(round.mechanic)}
@@ -630,6 +689,8 @@
                   {#each moveTargets(round) as target (target.id)}{#if target.id !== located.group.id}<option value={target.id}>{target.label}</option>{/if}{/each}
                 </select>
               {/if}
+              <button class="btn" type="button" onclick={() => copyItem(round, item)}>📄 Копировать вопрос</button>
+              <button class="btn" type="button" onclick={() => { stopPreview(); previewId = item.id; }}>👁 Как на проекторе</button>
               <button class="btn btn--danger" type="button" onclick={() => removeItem(round, item, position)}>🗑 Удалить</button>
             </div>
           </div>
@@ -807,7 +868,23 @@
 <ImageStorage />
 <SaveQuizModal bind:visible={saveModal} initialName={$melodyPackV2.name || "Новый пак мелодий"} existingAuthorNick={$melodyPackV2.author_nick} progress={saveProgress} status={saveStatus} onSave={saveExport} />
 
+{#if previewId}<MelodyPreview itemId={previewId} onClose={() => (previewId = null)} />{/if}
+
+{#if problems}
+  <div class="check-back">
+    <div class="card check-box" role="dialog" aria-label="Проверка пака">
+      <h2>{problems.length ? `Найдено замечаний: ${problems.length}` : "Замечаний нет, пак готов к игре"}</h2>
+      {#each problems as problem}
+        <button class="btn" type="button" disabled={!problem.itemId} onclick={() => { activeItemId = problem!.itemId; problems = null; }}>{problem.text}</button>
+      {/each}
+      <button class="btn btn--primary" type="button" onclick={() => (problems = null)}>Закрыть</button>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .check-back { position: fixed; inset: 0; z-index: 10002; display: grid; place-items: center; background: #0008; }
+  .check-box { width: min(40rem, 90vw); max-height: 80vh; overflow-y: auto; }
   .melody-editor { height: 100%; overflow-y: auto; padding: 1rem 1rem 5rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 1rem; }
   .top { display: flex; gap: 0.6rem; flex-wrap: wrap; }
   .layout { display: grid; grid-template-columns: 26rem minmax(0, 1fr); gap: 1rem; align-items: start; }
@@ -871,4 +948,10 @@
   .mech-card small { opacity: 0.7; line-height: 1.35; }
   .mech-icon { font-size: 1.6rem; }
   @media (max-width: 60rem) { .layout { grid-template-columns: 1fr; } }
+  /* The list of questions and the settings of the chosen question scroll separately */
+  @media (min-width: 60.01rem) {
+    .melody-editor { overflow: hidden; padding-bottom: 0; }
+    .layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    .side, .editor { height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 0.4rem 5rem 0; box-sizing: border-box; scrollbar-gutter: stable; }
+  }
 </style>

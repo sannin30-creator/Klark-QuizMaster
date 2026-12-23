@@ -15,6 +15,7 @@ export const MELODY_FORMAT_VERSION = 1;
 export const MELODY_MAX_TITLE = 100;
 
 export interface MelodySong {
+  full_song?: boolean;
   id: string;
   title: string;
   artist: string;
@@ -72,6 +73,7 @@ export function createEmptySong(): MelodySong {
 }
 
 const songSchema = z.object({
+  full_song: z.boolean().optional(),
   id: z.string().default(() => v4()),
   title: z.string().default(""),
   artist: z.string().default(""),

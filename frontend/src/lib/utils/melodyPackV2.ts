@@ -264,6 +264,7 @@ export function toLegacyPack(pack: MelodyPackV2): { pack: MelodyPack; skipped: s
         hint: textOf(f, "hint_text"),
         extra_answers: textOf(f, "extra_answers").split(";").map((part) => part.trim()).filter(Boolean),
         audio: typeof f.audio === "string" ? f.audio : null,
+        full_song: f.full_song === true,
         start_seconds: f.full_song === true ? 0 : numberOf(f, "start_seconds", 0),
         clip_seconds: f.full_song === true ? 0 : numberOf(f, "clip_seconds", 0),
         cover: typeof (isArtist ? f.answer_image : f.cover) === "string" ? ((isArtist ? f.answer_image : f.cover) as string) : null

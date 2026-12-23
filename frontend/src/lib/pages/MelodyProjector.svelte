@@ -9,6 +9,8 @@
   import { tourOfTheme } from "$lib/utils/melodyTourThemes";
   import { decorationMotion, screenTimelineMs } from "$lib/utils/themeMotion";
 
+  // `preview`: the test run in the pack editor gives the screen directly, without the channel and the menu music
+  let { preview = null }: { preview?: { state: MelodyProjectorState | null; theme: VisualTheme | null } | null } = $props();
   let state = $state<MelodyProjectorState | null>(null);
   let theme = $state<VisualTheme | null>(null);
   let channel: BroadcastChannel | null = null;
@@ -16,7 +18,10 @@
   let music: HTMLAudioElement | undefined = $state();
   let gameVolume = $state(1);
 
+  $effect(() => { if (preview) { state = preview.state; theme = preview.theme; } });
+
   onMount(() => {
+    if (preview) return;
     document.title = "Klark.QuizMaster — Проектор — Угадай мелодию";
     channel = new BroadcastChannel(MELODY_CHANNEL);
     try {
@@ -44,7 +49,7 @@
 
   const concert = $derived((state as (MelodyProjectorState & { concert?: (ConcertPayload & { paused: boolean }) | null }) | null)?.concert ?? null);
   const splash = $derived((state as (MelodyProjectorState & { splashUrl?: string | null }) | null)?.splashUrl ?? null);
-  const musicOn = $derived(!concert && (!state || state.phase === "lobby" || state.phase === "finished"));
+  const musicOn = $derived(!preview && !concert && (!state || state.phase === "lobby" || state.phase === "finished"));
   $effect(() => {
     if (!music) return;
     music.volume = Math.max(0, Math.min(1, 0.55 * gameVolume));
@@ -186,7 +191,7 @@
       {#if state.rounds?.questionImage}
         <img class="qimg" src={state.rounds.questionImage} alt="" />
       {:else}
-        <div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div>
+        <div class="deck"><div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div><i class="arm" class:arm--on={state.phase === "playing" && !state.paused} aria-hidden="true"></i></div>
       {/if}
       <div class="timer" aria-label="Осталось секунд">{remaining}</div>
       <div class="bar"><div class="bar__fill" style={`width:${(1 - progress) * 100}%`}></div></div>

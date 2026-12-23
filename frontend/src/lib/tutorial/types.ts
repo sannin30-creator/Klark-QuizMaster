@@ -4,7 +4,7 @@
  */
 
 /** The screens a tour step can live on. "kind" is the first slide (choice of the game), "home" is the quiz main menu. */
-export type TourScreen = "kind" | "home" | "create" | "teams" | "phones" | "visuals";
+export type TourScreen = "kind" | "home" | "create" | "teams" | "phones" | "visuals" | "melodyCreate";
 
 /** What a step waits for before it continues by itself. */
 export type TourWait =
@@ -57,6 +57,7 @@ export interface TourProgress {
 }
 
 export const SCREEN_NAMES: Record<TourScreen, string> = {
+  melodyCreate: "Редактор «Угадай мелодию»",
   kind: "Выбор игры",
   home: "Главное меню викторины",
   create: "Создать викторину",

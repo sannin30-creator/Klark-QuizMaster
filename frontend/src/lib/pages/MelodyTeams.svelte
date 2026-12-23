@@ -1,6 +1,7 @@
 <!-- v1.9: team game "Угадай мелодию" (without phones). The operator plays the melody and presses the button of the team that
      answered first, then says whether the answer is right. The projector window shows the game for the room. -->
 <script lang="ts">
+  import { loudnessGain } from "$lib/utils/loudness";
   import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { onDestroy, onMount } from "svelte";
   import { v4 } from "uuid";
@@ -219,10 +220,16 @@
   let revealLeft = $state(0);
   // The common volume slider of the program (bottom-left corner) also controls the melody
   let gameVolume = 1;
+  let trackGain = 1; // evens out the loudness of different recordings
+  function level(target: HTMLAudioElement, blob: Blob) {
+    trackGain = 1;
+    target.volume = gameVolume;
+    void loudnessGain(blob).then((gain) => { if (audio === target) { trackGain = gain; target.volume = gameVolume * gain; } });
+  }
   function readVolume() {
     try { const saved = Number(localStorage.getItem("klark-quizmaster-game-volume")); if (Number.isFinite(saved)) gameVolume = Math.max(0, Math.min(1, saved)); } catch { /* storage is not available */ }
   }
-  const onVolume = () => { readVolume(); if (audio) audio.volume = gameVolume; if (bgAudio) bgAudio.volume = bgVolume * gameVolume; };
+  const onVolume = () => { readVolume(); if (audio) audio.volume = gameVolume * trackGain; if (bgAudio) bgAudio.volume = bgVolume * gameVolume; };
 
   const playable = $derived(useRounds && packV2 ? countPlayableQuestions(packV2) : pack ? pack.songs.filter((song) => !!song.audio && song.title.trim()).length : 0);
   const rounds = $derived(useRounds && packV2 ? playableRounds(packV2).length : pack ? Math.max(1, Math.min(pack.rounds, playable)) : 0);
@@ -409,7 +416,30 @@
 
   function play() { engine?.play(); refresh(); }
   function buzz(teamId: string) { if (engine?.buzz(teamId)) refresh(); }
-  function judge(correct: boolean) { engine?.judge(correct); refresh(); }
+  // The last decision of the operator can be taken back: the state of the game before it is kept
+  let undoState = $state.raw<{ engine: object; data: Record<string, unknown> } | null>(null);
+  function remember() {
+    if (!engine) return;
+    const data = Object.fromEntries(Object.entries(engine).filter(([, value]) => typeof value !== "function"));
+    try { undoState = { engine, data: structuredClone(data) }; } catch { undoState = null; }
+  }
+  function undo() {
+    if (!engine || undoState?.engine !== engine) return;
+    Object.assign(engine, undoState.data);
+    undoState = null;
+    stopAudio();
+    marathonSongId = "";
+    lastPhase = null;
+    refresh();
+    // the melody of the question is loaded again and continues from the same place
+    const state = engine.snapshot();
+    if (state.phase !== "reveal") {
+      prepareAudio(state);
+      if (audio) audio.currentTime = Math.max(0, (state.song?.start_seconds ?? 0) + state.elapsed);
+      if (state.phase === "playing" && !state.paused) void audio?.play().catch(() => {});
+    }
+  }
+  function judge(correct: boolean) { remember(); engine?.judge(correct); refresh(); }
   // the music of the pause is the same as in the quiz
   $effect(() => {
     const el = pauseMusic;
@@ -429,7 +459,13 @@
   }
 
   function togglePause() { if (engine && view) { engine.pause(!view.paused); refresh(); } }
-  function skip() { engine?.skip(); refresh(); }
+  async function endGame() {
+    if (!(await confirmDialog("Завершить игру?", "Вы точно хотите закончить игру? Будут показаны итоги на текущий момент."))) return;
+    undoState = null;
+    engine?.finishNow();
+    refresh();
+  }
+  function skip() { remember(); engine?.skip(); refresh(); }
   function next() {
     if (concertPayload) return;
     if (view?.phase === "round_end" && pendingConcert) {
@@ -481,12 +517,12 @@
     if (media.kind === "video") videoUrl = audioUrl; // the same file: the operator plays its sound, the projector shows the picture
     audio = new Audio(audioUrl);
     audio.preload = "auto";
-    audio.volume = gameVolume;
-    if (state.extra?.fullSong) {
+    level(audio, media.blob);
+    if (state.extra?.fullSong || state.song?.full_song) {
       // "play to the end": the time of the question is the length of the recording
       const current = audio;
       current.addEventListener("loadedmetadata", () => {
-        if (audio !== current || !(engine instanceof MelodyRoundsEngine)) return;
+        if (audio !== current || !engine) return;
         engine.setGuessTime(current.duration);
         refresh();
       });
@@ -542,7 +578,11 @@
     stopAudio();
     audioUrl = URL.createObjectURL(blob);
     audio = new Audio(audioUrl);
-    audio.volume = gameVolume;
+    level(audio, blob);
+    if (state.extra?.fullSong) {
+      const current = audio;
+      current.addEventListener("loadedmetadata", () => { if (audio === current && engine) { engine.setGuessTime(current.duration); refresh(); } });
+    }
     audio.loop = true;
   }
 
@@ -552,7 +592,7 @@
     if (!media) return;
     audioUrl = URL.createObjectURL(media.blob);
     audio = new Audio(audioUrl);
-    audio.volume = gameVolume;
+    level(audio, media.blob);
     if (start > 0) audio.currentTime = start;
     if (clip > 0) {
       const current = audio;
@@ -944,7 +984,8 @@
   {:else if view.phase === "finished"}
     <section class="card">
       <h1>🏆 Игра завершена</h1>
-      <ol class="final">{#each ranking as team, index (team.id)}<li><span>{index + 1}.</span><b>{team.name}</b><strong>{team.score}</strong></li>{/each}</ol>
+        {#if ranking.length}<h2>{ranking.filter((team) => team.score === ranking[0].score).length > 1 ? "Ничья за первое место: " : "Победитель: "}{ranking.filter((team) => team.score === ranking[0].score).map((team) => team.name).join(", ")}</h2>{/if}
+      <ol class="final">{#each ranking as team, index (team.id)}<li><span>{["🥇", "🥈", "🥉"][ranking.findIndex((other) => other.score === team.score)] ?? `${ranking.findIndex((other) => other.score === team.score) + 1}.`}</span><b>{team.name}</b><strong>{team.score}</strong></li>{/each}</ol>
       <div class="row">
         <button class="btn" onclick={resetGame}>Играть заново</button>
         <button class="btn" onclick={appState.setHome}>В главное меню</button>
@@ -953,7 +994,7 @@
 
   {:else}
     <!-- GAME -->
-    <section class="card game">
+    <section class="card game"><div class="row"><button class="btn" type="button" onclick={endGame}>🏁 Завершить игру</button></div>
       <div class="status">
         <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
@@ -1000,7 +1041,7 @@
           {:else}
             <p class="hint">Тур завершён. Промежуточные результаты для этого тура не показываются.</p>
           {/if}
-          <button class="btn btn--primary big" onclick={next}>{resultsFor(view) ? "▶ Продолжить игру" : "Дальше →"}</button>
+          <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{resultsFor(view) ? "▶ Продолжить игру" : "Дальше →"}</button>
         </div>
       {:else if view.extra?.mechanic === "notes_bet" && view.phase === "ready"}
         <div class="reveal">
@@ -1045,7 +1086,7 @@
         <div class="reveal">
           <h2>Ход завершён</h2>
           <p>{view.extra.turn.teamName}: угадано {view.extra.turn.correct}, +{view.extra.turn.points} баллов.</p>
-          <button class="btn btn--primary big" onclick={next}>Дальше →</button>
+          <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>Дальше →</button>
         </div>
       {:else if view.phase === "board" && view.extra?.board}
         {@const board = view.extra.board}
@@ -1084,8 +1125,12 @@
           {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
           {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
           <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
-          <button class="btn btn--primary big" onclick={next}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
+          <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
         </div>
+      {/if}
+
+      {#if undoState && undoState.engine === engine}
+        <div class="row"><button class="btn" type="button" onclick={undo}>↩ Отменить последнее решение</button></div>
       {/if}
 
       {#if view.phase === "playing" || view.phase === "answering" || view.phase === "ready" || view.phase === "bets" || view.phase === "notes"}

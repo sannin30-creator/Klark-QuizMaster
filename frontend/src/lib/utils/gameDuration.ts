@@ -235,7 +235,7 @@ export function estimateMelody(input: MelodyEstimateInput): Estimate {
       show += TIME.questionTransition + (round.mechanic === "missing_word" ? speech(text(f, "text"), 15) * TIME.readAloudShare : 0);
       const songSeconds = flag(f, "full_song", false) ? recording(item, "audio", 30) : num(f, "clip_seconds", 0) || limit;
       let listening = Math.min(limit, songSeconds || limit);
-      if (round.mechanic === "classic") listening = Math.min(limit, songSeconds || limit);
+      if (flag(f, "full_song", false)) listening = songSeconds;
       if (round.mechanic === "categories") { show += 6; listening = songSeconds || 20; }
       if (round.mechanic === "missing_word" || round.mechanic === "reverse") listening = flag(f, "full_song", false) ? recording(item, "audio", limit) : limit;
       if (round.mechanic === "notes_bet") {

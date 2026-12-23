@@ -60,7 +60,7 @@ const revealTime: FieldDef = { key: "reveal_time", label: "Сколько сек
 /** With "play the music of the answer to the end" the answer stays on the screen as long as the music plays, so the time is not asked. */
 const revealTimeUnlessFull: FieldDef = { ...revealTime, showIf: { key: "answer_full", value: false } };
 const NOT_FULL = { showIf: { key: "full_song", value: false } } as const;
-const fullSong: FieldDef = { key: "full_song", label: "Играть мелодию целиком", kind: "bool", section: "main", def: false, help: "Включите, если фрагмент уже подготовлен и обрезан. Выключите, чтобы задать, с какой секунды и сколько секунд играть." };
+const fullSong: FieldDef = { key: "full_song", label: "Играть мелодию целиком", kind: "bool", section: "main", def: false, help: "Включите, если фрагмент уже подготовлен и обрезан: время на вопрос будет равно длине записи, время из настроек тура не учитывается. Выключите, чтобы задать, с какой секунды и сколько секунд играть." };
 const clipField = (label: string, def = 20, min = 3): FieldDef => ({ key: "clip_seconds", label, kind: "number", section: "main", min, max: 120, def, ...NOT_FULL });
 const startField: FieldDef = { key: "start_seconds", label: "С какой секунды начинать мелодию", kind: "number", section: "main", min: 0, max: 600, def: 0, ...NOT_FULL };
 /** The same choice for the music of the correct answer. */

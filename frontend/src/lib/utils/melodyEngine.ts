@@ -68,6 +68,15 @@ export class MelodyEngine {
   private _phase: MelodyPhase = "lobby";
   private _round = -1;
   private _elapsed = 0;
+  private _fullTime = 0;
+  /** The time of the question: the length of a melody that plays to the end, otherwise the setting of the pack. */
+  private get limit() { return this._fullTime || this.pack.guess_time; }
+  setGuessTime(seconds: number) {
+    const song = this.song;
+    if (!song?.full_song || !Number.isFinite(seconds) || seconds <= 0) return;
+    this._fullTime = Math.max(3, Math.ceil(seconds));
+    this.schedule = this.pack.letter_hints ? letterHintSchedule(song.title, this.limit, this.pack.letter_random) : [];
+  }
   private _buzzed: string | null = null;
   private _result: RoundResult | null = null;
   private _paused = false;
@@ -84,6 +93,8 @@ export class MelodyEngine {
 
   get song(): MelodySong | null { return this._round >= 0 && this._round < this.songs.length ? this.songs[this._round] : null; }
   get phase(): MelodyPhase { return this._phase; }
+  /** The operator ends the game early: the results are those of this moment. */
+  finishNow() { this._phase = "finished"; }
   get scoring(): ScoringRules { return this.pack.scoring; }
 
   /** Start of the game: the first melody is ready. */
@@ -95,6 +106,7 @@ export class MelodyEngine {
 
   private prepareRound() {
     this._elapsed = 0;
+    this._fullTime = 0;
     this._buzzed = null;
     this._result = null;
     this._paused = false;
@@ -128,8 +140,8 @@ export class MelodyEngine {
   /** Called every short step while the melody plays. Returns true when the time ran out. */
   tick(seconds: number): boolean {
     if (this._phase !== "playing" || this._paused) return false;
-    this._elapsed = Math.min(this.pack.guess_time, this._elapsed + seconds);
-    if (this._elapsed >= this.pack.guess_time) {
+    this._elapsed = Math.min(this.limit, this._elapsed + seconds);
+    if (this._elapsed >= this.limit) {
       this.finishRound({ kind: "timeout", teamId: null, points: 0, speedBonus: 0, streakBonus: 0 });
       return true;
     }
@@ -152,7 +164,7 @@ export class MelodyEngine {
     const team = this._teams.find((item) => item.id === this._buzzed);
     if (!team) return;
     if (correct) {
-      const award = awardPoints(this.pack.scoring, this._elapsed, this.pack.guess_time, team.streak);
+      const award = awardPoints(this.pack.scoring, this._elapsed, this.limit, team.streak);
       team.score += award.points;
       team.correct += 1;
       for (const other of this._teams) other.streak = other.id === team.id ? award.streak : 0;
@@ -219,7 +231,7 @@ export class MelodyEngine {
       else for (const step of this.schedule) if (step.at <= this._elapsed) for (const position of step.positions) open.add(position);
       maskedTitle = maskTitle(song.title, open);
     }
-    const showTextHint = !!song?.hint.trim() && (this._phase === "reveal" || this._elapsed >= this.pack.guess_time * 0.5);
+    const showTextHint = !!song?.hint.trim() && (this._phase === "reveal" || this._elapsed >= this.limit * 0.5);
     return {
       phase: this._phase,
       round: Math.max(0, this._round),
@@ -227,7 +239,7 @@ export class MelodyEngine {
       song,
       teams: this._teams.map((team) => ({ ...team })),
       elapsed: this._elapsed,
-      guessTime: this.pack.guess_time,
+      guessTime: this.limit,
       buzzedTeamId: this._buzzed,
       maskedTitle,
       artistHint: song && this.pack.artist_hint && song.artist.trim() ? song.artist : "",

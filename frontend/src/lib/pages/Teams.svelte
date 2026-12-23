@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmDialog } from "$stores/dialogStore.svelte.ts";
   import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { get } from "svelte/store";
   import { onMount, untrack } from "svelte";
@@ -2781,11 +2782,12 @@
     }, 1000);
   }
 
-  function finishGame() {
+  async function finishGame() {
     if (!running) return;
-    const confirmed = window.confirm("Завершить игру и перейти к итоговой таблице?");
+    const confirmed = await confirmDialog("Завершить игру?", "Вы точно хотите закончить игру? Будут показаны итоги на текущий момент.");
     if (!confirmed) return;
     stopTimer();
+    if (mode === "paper") paperFinished = true;
     stopPaperTimer();
     stopTransfer();
     if (mode !== "paper" && currentQuestion) {
@@ -4461,9 +4463,9 @@
   </main>
 {:else if mode === "paper" && !paperFinished && (paperPhase === "briefing" || paperPhase === "answering" || paperPhase === "submitting" || paperPhase === "grading" || paperPhase === "reveal" || paperPhase === "repeat" || paperPhase === "intermediate")}
   {#if paperPhase === "briefing"}
-    <main class="paper-break"><div class="paper-card"><p class="round-label">Тур {paperRoundIndex + 1} из {paperRoundKeys.length}</p><h1>{paperRoundName}</h1>{#if blockById(paperRoundKey)?.blitz}<p class="round-intro-text"><b>×2:</b> в каждом вопросе можно отметить ×2. Правильный ответ со ставкой даёт вдвое больше баллов, ошибка снимает стоимость одного вопроса.</p>{/if}<p>Раздайте каждой команде бланк. Название команды можно вписать вручную. Вопросы будут показываться на экране по очереди, а команды записывают ответы на бумаге.</p><div class="paper-actions"><button class="btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start" onclick={startPaperRound}>▶ Начать тур</button></div></div></main>
+    <main class="paper-break"><div class="paper-card"><p class="round-label">Тур {paperRoundIndex + 1} из {paperRoundKeys.length}</p><h1>{paperRoundName}</h1>{#if blockById(paperRoundKey)?.blitz}<p class="round-intro-text"><b>×2:</b> в каждом вопросе можно отметить ×2. Правильный ответ со ставкой даёт вдвое больше баллов, ошибка снимает стоимость одного вопроса.</p>{/if}<p>Раздайте каждой команде бланк. Название команды можно вписать вручную. Вопросы будут показываться на экране по очереди, а команды записывают ответы на бумаге.</p><div class="paper-actions"><button class="btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start" onclick={startPaperRound}>▶ Начать тур</button></div></div></main>
   {:else if paperPhase === "answering" || paperPhase === "submitting"}
-    <main class="game"><section class="question"><div class="topline"><span>Тур: {paperRoundName}{currentThreePlusOneGroupName(currentQuestion) ? ` · Блок: ${currentThreePlusOneGroupName(currentQuestion)}` : ""} · Вопрос {paperQuestions.findIndex((q) => q.id === currentQuestion?.id) + 1} / {paperQuestions.length}</span><strong>{paperPhase === "submitting" ? (paperSubmissionLocked ? "ПРИЁМ ЗАКРЫТ" : `СДАЧА ${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`) : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`}</strong></div>{#if running}<button class:paused={gamePaused} class="paper-pause-btn btn" onclick={toggleGamePause}>⏸ {gamePaused ? "Продолжить" : "Пауза"}</button>{/if}<div class="corner-timer">⏱ {paperPhase === "submitting" ? (paperSubmissionLocked ? "—" : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`) : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`}</div>{#if currentQuestion?.image}{#if imageUrl}<img class="question-image" src={imageUrl} alt="Иллюстрация к вопросу" />{/if}{/if}<h1 style={`font-size:${dynamicQuestionSize(currentQuestion?.text)}`}>{currentQuestion?.text}</h1>{#if currentQuestion && (currentQuestion.ty === QuestionType.Single || currentQuestion.ty === QuestionType.Multiple)}<div class="paper-options">{#each currentQuestion.answers as answer, i}<div class="paper-option" style={`font-size:${dynamicAnswerSize(answer.value)}`}><span class="paper-option-letter">{String.fromCharCode(65 + i)}</span><span class="paper-option-text">{answer.value}</span></div>{/each}</div>{:else if currentQuestion && currentQuestion.ty === QuestionType.TrueFalse}<div class="paper-options"><div class="paper-option paper-option-boolean"><span class="paper-option-text">Верно</span></div><div class="paper-option paper-option-boolean"><span class="paper-option-text">Неверно</span></div></div>{/if}<div class="paper-nav"><button class="btn" onclick={previousPaperQuestion} disabled={paperQuestions.findIndex((q) => q.id === currentQuestion?.id) <= 0}>← Предыдущий</button><button class="btn" onclick={nextPaperQuestion} disabled={paperQuestions.findIndex((q) => q.id === currentQuestion?.id) >= paperQuestions.length - 1}>Следующий →</button></div></section><aside class="control"><div class="control-title-row"><h2>{paperPhase === "submitting" ? "Сдача бланков" : "Ответы команд"}</h2><button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button></div><p class="mode-hint">{paperPhase === "submitting" ? (paperSubmissionLocked ? "Приём бланков закрыт. Теперь можно начинать подсчёт." : "Команды сдают бланки ведущему. После окончания таймера новые бланки не принимаются.") : "Команды записывают ответы на бумаге. Ведущий может переходить между вопросами."}</p><div class="paper-status">{paperPhase === "submitting" ? "До закрытия приёма:" : (paperTimerMode === "question" ? "До окончания вопроса:" : "До окончания тура:")} <strong>{Math.floor(paperRemaining / 60)}:{String(paperRemaining % 60).padStart(2,"0")}</strong></div>{#if paperPhase === "answering"}
+    <main class="game"><section class="question"><div class="topline"><span>Тур: {paperRoundName}{currentThreePlusOneGroupName(currentQuestion) ? ` · Блок: ${currentThreePlusOneGroupName(currentQuestion)}` : ""} · Вопрос {paperQuestions.findIndex((q) => q.id === currentQuestion?.id) + 1} / {paperQuestions.length}</span><strong>{paperPhase === "submitting" ? (paperSubmissionLocked ? "ПРИЁМ ЗАКРЫТ" : `СДАЧА ${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`) : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`}</strong></div>{#if running}<button class:paused={gamePaused} class="paper-pause-btn btn" onclick={toggleGamePause}>⏸ {gamePaused ? "Продолжить" : "Пауза"}</button>{/if}<div class="corner-timer">⏱ {paperPhase === "submitting" ? (paperSubmissionLocked ? "—" : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`) : `${Math.floor(paperRemaining / 60)}:${String(paperRemaining % 60).padStart(2,"0")}`}</div>{#if currentQuestion?.image}{#if imageUrl}<img class="question-image" src={imageUrl} alt="Иллюстрация к вопросу" />{/if}{/if}<h1 style={`font-size:${dynamicQuestionSize(currentQuestion?.text)}`}>{currentQuestion?.text}</h1>{#if currentQuestion && (currentQuestion.ty === QuestionType.Single || currentQuestion.ty === QuestionType.Multiple)}<div class="paper-options">{#each currentQuestion.answers as answer, i}<div class="paper-option" style={`font-size:${dynamicAnswerSize(answer.value)}`}><span class="paper-option-letter">{String.fromCharCode(65 + i)}</span><span class="paper-option-text">{answer.value}</span></div>{/each}</div>{:else if currentQuestion && currentQuestion.ty === QuestionType.TrueFalse}<div class="paper-options"><div class="paper-option paper-option-boolean"><span class="paper-option-text">Верно</span></div><div class="paper-option paper-option-boolean"><span class="paper-option-text">Неверно</span></div></div>{/if}<div class="paper-nav"><button class="btn" onclick={previousPaperQuestion} disabled={paperQuestions.findIndex((q) => q.id === currentQuestion?.id) <= 0}>← Предыдущий</button><button class="btn" onclick={nextPaperQuestion} disabled={paperQuestions.findIndex((q) => q.id === currentQuestion?.id) >= paperQuestions.length - 1}>Следующий →</button></div></section><aside class="control"><div class="control-title-row"><h2>{paperPhase === "submitting" ? "Сдача бланков" : "Ответы команд"}</h2><button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button></div><p class="mode-hint">{paperPhase === "submitting" ? (paperSubmissionLocked ? "Приём бланков закрыт. Теперь можно начинать подсчёт." : "Команды сдают бланки ведущему. После окончания таймера новые бланки не принимаются.") : "Команды записывают ответы на бумаге. Ведущий может переходить между вопросами."}</p><div class="paper-status">{paperPhase === "submitting" ? "До закрытия приёма:" : (paperTimerMode === "question" ? "До окончания вопроса:" : "До окончания тура:")} <strong>{Math.floor(paperRemaining / 60)}:{String(paperRemaining % 60).padStart(2,"0")}</strong></div>{#if paperPhase === "answering"}
           <button class="btn" onclick={beginPaperSubmission}>⏹ {paperRepeatEnabled && paperRoundSetting.repeat ? "Завершить ответы → экспресс-повтор" : "Завершить ответы и начать сдачу бланков"}</button>
         {:else}
           <button class="btn start" onclick={startPaperGradingFromSubmission}>{paperShouldReveal(paperRoundKey) ? "✓ Бланки сданы — показать правильные ответы" : (shouldGradeCurrentPaperRound() ? "📝 Все бланки сданы — начать подсчёт" : "Бланки сданы — продолжить тур")}</button>
@@ -4553,7 +4555,7 @@
   </section>
 
   <footer class="grading-footer">
-    <button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button>
+    <button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button>
     <div class="grading-footer-info">Проверяется: <b>{teams[paperGradeTeam]?.name}</b> · {paperTeamDoneCount(paperGradeTeam)} / {paperGradeItems.length}</div>
     <div class="grading-keys" aria-label="Клавиши"><kbd>→</kbd>/<kbd>1</kbd> верно · <kbd>←</kbd>/<kbd>2</kbd> неверно · <kbd>Backspace</kbd>/<kbd>Z</kbd> исправить · <kbd>Enter</kbd> дальше</div>
   </footer>
@@ -4562,7 +4564,7 @@
     <main class="results-screen">
       <section class="results-main"><div class="operator-results-stage operator-results-stage-inline" style={themeCss(operatorResultsTheme, operatorResultsKind)}><div class="operator-results-viewport"><div class="operator-results-fit" use:fitContent><IntermediateResultsTable participants={teams.map((team, index) => ({ id: String(index), name: team.name, score: team.score }))} rounds={finalTableRounds().slice(0, paperRoundIndex + 1)} participantLabel="Название команды" subtitle={`После тура «${paperRoundName}»`} /></div></div></div></section>
       <aside class="results-side">
-        <button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button>
+        <button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button>
         <button class="btn results-continue-btn" onclick={closeIntermediateResults}>▶ Продолжить игру</button>
       </aside>
     </main>
@@ -4575,7 +4577,7 @@
         <h2>{currentPaperRevealItem?.questionText}</h2>
         <div class="revealed-answer reveal-options">{#each currentPaperRevealItem?.options ?? [] as answer, i}<div class:reveal-correct={paperAnswerRevealed && (currentPaperRevealItem?.answers ?? []).includes(answer)} class="reveal-option">{#if currentPaperRevealItem?.questionType !== "true-false"}<span class="answer-letter">{String.fromCharCode(65 + i)}</span>{/if}<span>{answer}</span></div>{/each}</div>
         {#if paperAnswerRevealed}<div class="revealed-answer"><div class="revealed-label">Правильный ответ</div>{#each currentPaperRevealItem?.answers ?? [] as answer}<strong class="reveal-answer-flash">{answer}</strong>{/each}{#if paperRevealImageUrl}<img class="reveal-answer-image" src={paperRevealImageUrl} alt="Изображение правильного ответа" />{/if}{#if paperRevealCommentVisible && currentPaperRevealItem?.reveal_comment_enabled && currentPaperRevealItem?.reveal_comment?.trim()}<div class="reveal-comment-display">{currentPaperRevealItem.reveal_comment}</div>{/if}</div>{/if}
-        <div class="paper-actions reveal-actions-overlay"><button class="btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start" onclick={nextPaperReveal}>{paperAnswerRevealed ? (paperRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос →" : "Продолжить") : "Показать правильный ответ"}</button></div>
+        <div class="paper-actions reveal-actions-overlay"><button class="btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start" onclick={nextPaperReveal}>{paperAnswerRevealed ? (paperRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос →" : "Продолжить") : "Показать правильный ответ"}</button></div>
       </div>
     </main>
   {:else if paperPhase === "repeat"}
@@ -4586,7 +4588,7 @@
     <h1>Игра окончена</h1>
     <p>{quizName}</p>
     {#if mode === "paper" && paperRoundKeys.length > 0}<div class="final-round-table" style={scoreDensityStyle(finalStandings().length, paperRoundKeys.length + 3)}><table><thead><tr><th>Место</th><th>Команда</th>{#each paperRoundKeys as key, i}<th>{`Тур ${i + 1}`}</th>{/each}<th>Итого</th></tr></thead><tbody>{#each finalStandings() as item}<tr class:final-leader={item.leader}><td>{item.place}{#if item.place <= 3}<span class={`final-award c${item.place}`}>{#if item.place === 1}<Crown />{:else}<Medal />{/if}</span>{/if}</td><td><b>{item.team.name}</b></td>{#each paperRoundKeys as key}<td>{paperTeamRoundScore(key, item.teamIndex)}</td>{/each}<td><b>{item.team.score}</b></td></tr>{/each}</tbody></table></div>{:else}<div class="final-results-wrap">{#if showRoundResultsAtEnd && roundScoreSnapshots.length > 0}<div class="final-round-table" style={scoreDensityStyle(roundHistoryRows().length, roundScoreSnapshots.length + 2)}><h2>Итоги туров</h2><table><thead><tr><th>Команда</th>{#each roundScoreSnapshots as snapshot, i}<th>{`Тур ${i + 1}`}</th>{/each}<th>Итого</th></tr></thead><tbody>{#each roundHistoryRows() as row}<tr><td><b>{row.name}</b></td>{#each row.scores as score}<td>{score}</td>{/each}<td><b>{row.total}</b></td></tr>{/each}</tbody></table></div>{/if}<div class="scores" style={scoreDensityStyle(finalStandings().length, 1)}>{#each finalStandings() as item}<div class:leader={item.leader} class="score-row"><span>{item.place}. {#if item.place <= 3}<span class={`final-award c${item.place}`}>{#if item.place === 1}<Crown />{:else}<Medal />{/if}</span>{/if}{item.team.name}</span><strong>{item.team.score}</strong></div>{/each}</div></div>{/if}
-    <div class="paper-actions"><button class="btn start" onclick={toggleProjectorFinalTable}>{showProjectorFinalTable ? "Скрыть таблицу результатов" : "Показать таблицу результатов"}</button><button class="btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn" onclick={() => { closeProjector(); running = false; forceFinished = false; questionIndex = 0; showProjectorFinalTable = false; }}>Новая игра</button></div>
+    <div class="paper-actions"><button class="btn start" onclick={toggleProjectorFinalTable}>{showProjectorFinalTable ? "Скрыть таблицу результатов" : "Показать таблицу результатов"}</button><button class="btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn" onclick={() => { closeProjector(); running = false; forceFinished = false; questionIndex = 0; showProjectorFinalTable = false; }}>Новая игра</button></div>
   </main>
 {:else if roundIntroActive}
   <main class="round-break round-intro-screen">
@@ -4614,7 +4616,7 @@
         {#if currentRevealItem.questionImageUrl}<img class="reveal-question-image" src={currentRevealItem.questionImageUrl} alt="Иллюстрация вопроса" />{/if}
         <div class="reveal-question-text">{currentRevealItem.questionText}</div>
         {#if currentRevealItem.options?.length}<div class="revealed-answer reveal-options">{#each currentRevealItem.options as answer, i}<div class="reveal-option"><span class="answer-letter">{String.fromCharCode(65 + i)}</span><span>{answer}</span></div>{/each}</div>{/if}
-        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={nextRoundReveal}>{roundRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос повтора →" : "Завершить повтор →"}</button></div>
+        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={nextRoundReveal}>{roundRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос повтора →" : "Завершить повтор →"}</button></div>
       {:else if currentRevealItem}
         <h2>Вопрос {roundRevealIndex + 1} / {roundRevealItems.length}</h2>
         {#if currentRevealItem.questionImageUrl}<img class="reveal-question-image" src={currentRevealItem.questionImageUrl} alt="Иллюстрация вопроса" />{/if}
@@ -4627,7 +4629,7 @@
         {:else if roundShowAnswers}
           <p>Через несколько секунд правильный вариант будет выделен.</p>
         {/if}
-        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={nextRoundReveal}>{roundShowAnswers ? (roundAnswerRevealed ? (roundRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос →" : "Продолжить следующий тур →") : "Показать правильный ответ") : "Продолжить следующий тур →"}</button></div>
+        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={nextRoundReveal}>{roundShowAnswers ? (roundAnswerRevealed ? (roundRevealIndex < roundRevealItems.length - 1 ? "Следующий вопрос →" : "Продолжить следующий тур →") : "Показать правильный ответ") : "Продолжить следующий тур →"}</button></div>
       {:else if roundShowIntermediate}
         <div class="operator-results-stage operator-results-stage-live" style={themeCss(operatorResultsTheme, operatorResultsKind)}>
     <div class="operator-results-viewport"><div class="operator-results-fit" use:fitContent>
@@ -4640,9 +4642,9 @@
       />
     </div></div>
   </div>
-        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start round-next-overlay results-continue-btn" onclick={closeIntermediateResults}>▶ Продолжить игру</button></div>
+        <div class="round-reveal-actions"><button class="btn menu-btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start round-next-overlay results-continue-btn" onclick={closeIntermediateResults}>▶ Продолжить игру</button></div>
       {:else}
-        <p>Тур завершён.</p><div class="paper-actions"><button class="btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={continueAfterRound}>Продолжить следующий тур →</button></div>
+        <p>Тур завершён.</p><div class="paper-actions"><button class="btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start round-next-overlay" onclick={continueAfterRound}>Продолжить следующий тур →</button></div>
       {/if}
     </div>
   </main>
@@ -4655,7 +4657,7 @@
         <div class:leader={item.leader} class="score-row"><span>{item.place}. {#if item.place <= 3}<span class={`final-award c${item.place}`}>{#if item.place === 1}<Crown />{:else}<Medal />{/if}</span>{/if}{item.team.name}</span><strong>{item.team.score}</strong></div>
       {/each}
     </div>
-    <div class="paper-actions"><button class="btn start" onclick={toggleProjectorFinalTable}>{showProjectorFinalTable ? "Скрыть таблицу результатов" : "Показать итоговую таблицу игры"}</button><button class="btn" onclick={goToMainMenu}>🏁 Завершить игру</button><button class="btn start" onclick={() => { closeProjector(); running = false; questionIndex = 0; showProjectorFinalTable = false; }}>Новая игра</button></div>
+    <div class="paper-actions"><button class="btn start" onclick={toggleProjectorFinalTable}>{showProjectorFinalTable ? "Скрыть таблицу результатов" : "Показать итоговую таблицу игры"}</button><button class="btn" onclick={finishGame}>🏁 Завершить игру</button><button class="btn start" onclick={() => { closeProjector(); running = false; questionIndex = 0; showProjectorFinalTable = false; }}>Новая игра</button></div>
   </main>
 {:else if currentQuestion}
   <main class="game">

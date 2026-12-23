@@ -65,6 +65,11 @@ import type { ConcertPayload } from "$stores/concertStore";
     }
     if (themesFetching === key) themesFetching = "";
   }
+  // `preview`: the test run in the quiz editor gives the screen and the local files directly, without the operator window
+  let { preview = null }: { preview?: { snapshot: any; url: (uuid: string) => string } | null } = $props();
+  const imageSrc = (token: string, uuid: string) => preview ? preview.url(uuid) : formatImageUrl(token, uuid);
+  const mediaSrc = (token: string, uuid: string) => preview ? preview.url(uuid) : formatMediaUrl(token, uuid);
+  $effect(() => { if (preview) state = preview.snapshot; });
   let pretitle = $state("Klark.QuizMaster");
   let qr = $state("");
   let joinUrl = $state("");
@@ -273,7 +278,7 @@ import type { ConcertPayload } from "$stores/concertStore";
     if (!q || !state) return null;
     // During answer reveal, prefer the reveal image; otherwise use the question image.
     const revealUuid = state.gameState === GameState.Marked ? state.currentCorrectAnswer?.reveal_image_uuid : null;
-    return revealUuid ? formatImageUrl(state.gameData.token, revealUuid) : (q.image ? formatImageUrl(state.gameData.token, q.image.uuid) : null);
+    return revealUuid ? imageSrc(state.gameData.token, revealUuid) : (q.image ? imageSrc(state.gameData.token, q.image.uuid) : null);
   });
   const trueFalseCorrectLabel = $derived.by(() => {
     if (state?.question?.ty !== QuestionType.TrueFalse || state?.gameState !== GameState.Marked || !correctAnswerHighlightReady) return "";
@@ -288,15 +293,15 @@ import type { ConcertPayload } from "$stores/concertStore";
     const block = q?.block_id ? blocks.find((b) => b.id === q.block_id) : null;
     const round = block ?? state?.gameData.config.no_block_settings;
     const source = state?.gameState === GameState.Marked ? round?.answer_audio : round?.background_audio;
-    return source && state ? { url: formatMediaUrl(state.gameData.token, source.uuid), volume: source.volume ?? 1 } : null;
+    return source && state ? { url: mediaSrc(state.gameData.token, source.uuid), volume: source.volume ?? 1 } : null;
   });
   const questionMediaActive = $derived(!!state?.question?.video && state?.gameState === GameState.PreQuestion || !!state?.question?.audio && state?.gameState === GameState.AwaitingAnswers && state.timerMs > 0);
 
   const mediaUrl = $derived.by(() => {
     const q = state?.question;
     if (!q) return null;
-    if (q.video) return { url: formatMediaUrl(state!.gameData.token, q.video.uuid), kind: "video" as const };
-    if (q.audio) return { url: formatMediaUrl(state!.gameData.token, q.audio.uuid), kind: "audio" as const };
+    if (q.video) return { url: mediaSrc(state!.gameData.token, q.video.uuid), kind: "video" as const };
+    if (q.audio) return { url: mediaSrc(state!.gameData.token, q.audio.uuid), kind: "audio" as const };
     return null;
   });
   const videoPreRoll = $derived(!!state?.question?.video && state?.gameState === GameState.PreQuestion);
@@ -304,18 +309,18 @@ import type { ConcertPayload } from "$stores/concertStore";
   const showVideoQuestionOverlay = $derived(!!state?.question && !!state?.question?.video && state?.gameState === GameState.PreQuestion);
 
   const revealItem = $derived(state?.hostRoundReveal?.items?.[revealIndex] ?? null);
-  const revealQuestionImage = $derived(revealItem?.question_image_uuid && state ? formatImageUrl(state.gameData.token, revealItem.question_image_uuid) : null);
-  const revealImage = $derived(revealItem?.reveal_image_uuid && state ? formatImageUrl(state.gameData.token, revealItem.reveal_image_uuid) : null);
-  const currentCorrectImage = $derived(state?.currentCorrectAnswer?.reveal_image_uuid && state ? formatImageUrl(state.gameData.token, state.currentCorrectAnswer.reveal_image_uuid) : null);
+  const revealQuestionImage = $derived(revealItem?.question_image_uuid && state ? imageSrc(state.gameData.token, revealItem.question_image_uuid) : null);
+  const revealImage = $derived(revealItem?.reveal_image_uuid && state ? imageSrc(state.gameData.token, revealItem.reveal_image_uuid) : null);
+  const currentCorrectImage = $derived(state?.currentCorrectAnswer?.reveal_image_uuid && state ? imageSrc(state.gameData.token, state.currentCorrectAnswer.reveal_image_uuid) : null);
   const finishedBlock = $derived(state?.question?.block_id ? state.gameData.config.blocks?.find((b) => b.id === state?.question?.block_id) ?? null : null);
   // v1.14.5: the header of the question slide is the same as in the paper game: tour, "Вопрос N / M", timer
   const headerBlockQuestions = $derived(state?.question ? (state.gameData.config.questions ?? []).filter((item) => (item.block_id ?? null) === (state?.question?.block_id ?? null)) : []);
   const headerQuestionPosition = $derived(Math.max(1, headerBlockQuestions.findIndex((item) => item.id === state?.question?.id || item.text === state?.question?.text) + 1));
   const headerTourName = $derived(state?.question?.block_id ? (state.gameData.config.blocks ?? []).find((b) => b.id === state?.question?.block_id)?.name ?? "Основной тур" : "Основной тур");
   const finishedBlockNumber = $derived(finishedBlock ? Math.max(1, (state?.gameData.config.blocks ?? []).findIndex((b) => b.id === finishedBlock.id) + 1) : 1);
-  const finishedBlockImage = $derived(finishedBlock?.intro_image?.uuid && state ? formatImageUrl(state.gameData.token, finishedBlock.intro_image.uuid) : null);
-  const revealAudio = $derived(revealItem?.reveal_audio_uuid && state ? formatMediaUrl(state.gameData.token, revealItem.reveal_audio_uuid) : null);
-  const revealVideo = $derived(revealItem?.reveal_video_uuid && state ? formatMediaUrl(state.gameData.token, revealItem.reveal_video_uuid) : null);
+  const finishedBlockImage = $derived(finishedBlock?.intro_image?.uuid && state ? imageSrc(state.gameData.token, finishedBlock.intro_image.uuid) : null);
+  const revealAudio = $derived(revealItem?.reveal_audio_uuid && state ? mediaSrc(state.gameData.token, revealItem.reveal_audio_uuid) : null);
+  const revealVideo = $derived(revealItem?.reveal_video_uuid && state ? mediaSrc(state.gameData.token, revealItem.reveal_video_uuid) : null);
   let revealMediaElement = $state<HTMLMediaElement | null>(null);
   $effect(() => {
     revealOpen; revealIndex;
@@ -528,6 +533,7 @@ import type { ConcertPayload } from "$stores/concertStore";
   }
 
   onMount(() => {
+    if (preview) return;
     pretitle = new URLSearchParams(window.location.search).get("pretitle") || "Klark.QuizMaster";
     const storedVolume = Number(localStorage.getItem("klark-quizmaster-game-volume"));
     if (Number.isFinite(storedVolume)) gameVolume = Math.max(0, Math.min(1, storedVolume));
@@ -760,7 +766,7 @@ import type { ConcertPayload } from "$stores/concertStore";
     {#if state.blockFinished?.show_correct_answers && state.blockFinished?.reveal_items?.length}
       <div class="block-answer-reveal-list">
         {#each state.blockFinished.reveal_items as item, itemIndex}
-          <section class="block-answer-reveal-card paper-reveal" class:reveal-image-card={!!item.reveal_image_uuid} style={item.reveal_image_uuid ? `background-image:linear-gradient(rgba(0,0,0,.32),rgba(0,0,0,.48)),url("${formatImageUrl(state.gameData.token, item.reveal_image_uuid)}")` : ""}>
+          <section class="block-answer-reveal-card paper-reveal" class:reveal-image-card={!!item.reveal_image_uuid} style={item.reveal_image_uuid ? `background-image:linear-gradient(rgba(0,0,0,.32),rgba(0,0,0,.48)),url("${imageSrc(state.gameData.token, item.reveal_image_uuid)}")` : ""}>
             <p class="paper-reveal-kicker">Правильные ответы · {state.blockFinished.name}</p>
             <h1 class="paper-reveal-counter">{itemIndex + 1} / {state.blockFinished.reveal_items.length}</h1>
             <h2 class="paper-reveal-question">{item.question_text}</h2>
@@ -807,7 +813,7 @@ import type { ConcertPayload } from "$stores/concertStore";
     {/if}
   {:else if state.gameState === GameState.Starting || state.gameState === GameState.PhoneRules || state.gameState === GameState.PreQuestion || state.gameState === GameState.AwaitingReady}
     {@const block = state.question?.block_id ? state.gameData.config.blocks?.find((b) => b.id === state.question?.block_id) : null}
-    {@const startImage = state.gameState === GameState.Starting && state.gameData.config.start_slide_image ? formatImageUrl(state.gameData.token, state.gameData.config.start_slide_image.uuid) : null}
+    {@const startImage = state.gameState === GameState.Starting && state.gameData.config.start_slide_image ? imageSrc(state.gameData.token, state.gameData.config.start_slide_image.uuid) : null}
     {#if block?.three_plus_one && (state.gameState === GameState.PreQuestion || state.gameState === GameState.AwaitingReady)}
       <div class="prequestion round-special-intro">
         <div class="special-round-card">
@@ -849,7 +855,7 @@ import type { ConcertPayload } from "$stores/concertStore";
         
       </div>
     {:else}
-      <div class="prequestion" style={startImage ? `--intro-image:url("${startImage}")` : (block?.intro_image ? `--intro-image:url("${formatImageUrl(state.gameData.token, block.intro_image.uuid)}")` : "")}>
+      <div class="prequestion" style={startImage ? `--intro-image:url("${startImage}")` : (block?.intro_image ? `--intro-image:url("${imageSrc(state.gameData.token, block.intro_image.uuid)}")` : "")}>
         {#if startImage || block?.intro_image}<div class="prequestion-bg"></div>{/if}
         {#if state.gameState === GameState.Starting && (state.gameData.config.phone_game_mode === "speed" || state.gameData.config.phone_game_mode === "classic")}<div class="phone-start-projector"><p class="eyebrow">KLARK.QUIZMASTER</p><h1>{state.gameData.config.name}</h1><div class="presentation-meta">Подключение телефонов</div>{#if qr}<img class="phone-start-qr" src={qr} alt="QR-код для подключения" />{/if}{#if joinUrl}<code>{joinUrl}</code>{/if}<ol class="phone-start-instructions"><li>Включите Wi‑Fi на телефоне.</li><li>Откройте камеру и наведите её на QR-код.</li><li>Откройте появившуюся ссылку в браузере.</li><li>Телефон должен быть в той же локальной сети.</li><li>При включённом VPN временно отключите его.</li></ol></div>{:else if state.gameState === GameState.Starting}<p class="eyebrow">Приготовьтесь</p><h1>{state.gameData.config.name}</h1>{#if state.gameData.config.start_slide_text}<p class="prequestion-intro">{state.gameData.config.start_slide_text}</p>{/if}{:else if state.gameState === GameState.PhoneRules}<p class="eyebrow">ПРАВИЛА ИГРЫ</p><h1>{state.gameData.config.phone_game_mode === "speed" ? "На скорость" : "Классический режим"}</h1><ol class="phone-rules">{#each (state.gameData.config.phone_game_mode === "speed" ? ["Все участники отвечают со своих телефонов одновременно.", "Каждый участник нажимает кнопку выбранного ответа.", "Первый правильный ответ получает 100% стоимости вопроса, второй — 50%, третий — 25%, затем 12,5%, 6,25% и далее.", "Неправильный ответ не приносит баллов. Баллы округляются до целого числа.", "После окончания времени или когда все участники ответили, начинается следующий вопрос."] : ["Все участники отвечают со своих телефонов одновременно.", "На каждый вопрос даётся установленное время на ответ.", "Ответы отправляются с телефонов участников и проверяются после завершения вопроса.", "Начисление баллов выполняется по обычным правилам выбранного вопроса или тура.", "После окончания времени или когда все участники ответили, начинается следующий вопрос."]) as rule}<li>{rule}</li>{/each}</ol>{:else}<p class="eyebrow">Приготовьтесь</p><h1>Следующий вопрос</h1>{#if block}<h2>{block.name}</h2>{/if}{/if}
         {#if block?.intro_text}<p class="prequestion-intro">{block.intro_text}</p>{/if}

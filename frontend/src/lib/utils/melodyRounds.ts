@@ -272,6 +272,8 @@ export class MelodyRoundsEngine {
   }
 
   get phase(): MelodyPhase { return this._phase; }
+  /** The operator ends the game early: the results are those of this moment. */
+  finishNow() { this._phase = "finished"; }
   get song(): MelodySong | null { return this._prepared?.song ?? null; }
   get questionCount(): number { return this.totalQuestions; }
 
