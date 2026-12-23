@@ -219,6 +219,7 @@ fn main() {
             }
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(server_url.parse()?))
                 .title("Klark.QuizMaster")
+                .disable_drag_drop_handler() // questions are dragged with the mouse in the pack editor
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
                 .center()
