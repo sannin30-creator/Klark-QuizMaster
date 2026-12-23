@@ -46,26 +46,7 @@
   // Which screen `loadedPage` is. The game screen must NEVER be created without game data (see the template).
   let loadedPageType = $state<AppStateType | null>(null);
 
-  // The game "Угадай мелодию" can be started only by the administrator (the password of the administrator mode).
-  let melodyAuthVisible = $state(false);
-  let melodyAuthError = $state("");
-  function chooseMelody() {
-    let unlocked = false;
-    try { unlocked = sessionStorage.getItem("klark-developer-access") === "1"; } catch { /* the mode lasts for this page only */ }
-    if (unlocked) { gameKind.set("melody"); return; }
-    melodyAuthError = "";
-    melodyAuthVisible = true;
-  }
-  async function submitMelodyPassword(value: { secondName: string }) {
-    melodyAuthError = "";
-    if (!(await isDeveloperSecret(value.secondName))) {
-      melodyAuthError = "Неверный пароль администратора. Проверьте ввод и попробуйте ещё раз.";
-      return;
-    }
-    try { sessionStorage.setItem("klark-developer-access", "1"); } catch { /* the mode lasts for this page only */ }
-    melodyAuthVisible = false;
-    gameKind.set("melody");
-  }
+  function chooseMelody() { gameKind.set("melody"); }
   let loadingPage = $state(false);
   let pageLoadSequence = 0;
   let pageError = $state<string | null>(null);
@@ -255,6 +236,7 @@
       case AppStateType.Teams: return "teams";
       case AppStateType.PhoneHost: return "phones";
       case AppStateType.Visuals: return "visuals";
+      case AppStateType.MelodyCreate: return "melodyCreate";
       default: return "other";
     }
   });
@@ -263,6 +245,7 @@
   function tourNavigate(screen: TourScreen) {
     if (tourScreen === screen) return;
     if (screen === "kind") { home(); gameKind.set(null); return; }
+    if (screen === "melodyCreate") { gameKind.set("melody"); home(); go(AppStateType.MelodyCreate); return; }
     gameKind.set("quiz");
     home();
     if (screen === "home") return;
@@ -371,7 +354,6 @@
       </button>
     </div>
     <div class="version-badge">v{APP_VERSION}</div>
-    <ResourceAuthModal bind:visible={melodyAuthVisible} mode="developer" bind:error={melodyAuthError} onSubmit={submitMelodyPassword} onCancel={() => { melodyAuthVisible = false; melodyAuthError = ""; }} />
   </main>
 {:else if appState.ty === AppStateType.Home}
   <main class="main">
