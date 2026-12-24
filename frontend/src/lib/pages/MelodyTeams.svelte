@@ -1,6 +1,7 @@
 <!-- v1.9: team game "Угадай мелодию" (without phones). The operator plays the melody and presses the button of the team that
      answered first, then says whether the answer is right. The projector window shows the game for the room. -->
 <script lang="ts">
+  import MelodyNetwork from "$lib/components/MelodyNetwork.svelte";
   import { loudnessGain } from "$lib/utils/loudness";
   import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
   import { onDestroy, onMount } from "svelte";
@@ -760,11 +761,12 @@
 
   // ---- phones ------------------------------------------------------------------------------------------------------
 
-  async function prepareJoinInfo() {
+  async function prepareJoinInfo(hotspot = false) {
     try {
       const info = await getNetworkInfo();
-      const host = info.addresses[0];
-      if (!host) { netStatus = "Не удалось определить IP-адрес компьютера. Подключите компьютер к Wi‑Fi или включите «Мобильную точку доступа» Windows и нажмите «Найти сеть снова»."; return; }
+      // The hotspot of Windows always has an address of 192.168.137.x
+      const host = (hotspot && info.addresses.find((address) => address.startsWith("192.168.137."))) || info.addresses[0];
+      if (!host) { netStatus = "Не удалось определить IP-адрес компьютера. Подключите компьютер к Wi‑Fi или включите «Мобильную точку доступа» Windows и нажмите «Проверить сеть»."; return; }
       const port = info.port === 80 ? "" : `:${info.port}`;
       joinUrl = `http://${host}${port}/?melody=${room}`;
       qr = await QRCode.toDataURL(joinUrl, { width: 260, margin: 2, errorCorrectionLevel: "M" });
@@ -911,6 +913,7 @@
 
       {#if phones}
         <h2>Подключение телефонов</h2>
+        <MelodyNetwork onReady={prepareJoinInfo} />
         <div class="join">
           {#if qr}<img class="qr" src={qr} alt="QR-код для подключения" />{:else}<div class="qr qr--empty">Определяем сеть…</div>{/if}
           <div class="join__text">
@@ -919,7 +922,7 @@
             <p>Код игры: <b class="code">{room}</b></p>
             <p class="hint">{netStatus}</p>
             <p class="hint" class:warn={!roomOnline}>{roomOnline ? "✓ Комната открыта" : roomMessage}</p>
-            <button class="btn" onclick={prepareJoinInfo}>Найти сеть снова</button>
+            
           </div>
         </div>
         <h2>Подключились: {namedPlayers.length} из {MAX_PHONES}</h2>
