@@ -1,5 +1,6 @@
 <!-- v1.9: projector screen of the team game "Угадай мелодию". It only shows what the operator window sends. -->
 <script lang="ts">
+  import FinalResultsTable from "$components/FinalResultsTable.svelte";
   import { onMount } from "svelte";
   import { MELODY_CHANNEL, type MelodyProjectorState } from "$lib/utils/melodyProjector";
   import { installThemeFont, normalizeTheme, resolveThemeScreenKind, themeCss, themeScreen, type ThemeScreenKind, type VisualTheme } from "$lib/visualTheme";
@@ -12,6 +13,7 @@
   // `preview`: the test run in the pack editor gives the screen directly, without the channel and the menu music
   let { preview = null }: { preview?: { state: MelodyProjectorState | null; theme: VisualTheme | null } | null } = $props();
   let state = $state<MelodyProjectorState | null>(null);
+
   let theme = $state<VisualTheme | null>(null);
   let channel: BroadcastChannel | null = null;
   // The same background music as in the quiz menus, shown while the game has not started and at the end.
@@ -129,11 +131,12 @@
     {:else if state.phase === "round_end" && state.rounds}
       {#if state.rounds.introImageUrl}<img class="intro-image" class:intro-image--small={!!state.results} src={state.rounds.introImageUrl} alt="" />{/if}
       {#if state.results}
-        <div class="results-wrap"><IntermediateResultsTable participants={state.results.participants} rounds={state.results.rounds} participantLabel={state.results.label ?? "Название команды"} /></div>
+        <div class="results-wrap"><IntermediateResultsTable participants={state.results.participants} rounds={state.results.rounds} participantLabel={state.results.label ?? "Название команды"} subtitle={`После тура «${state.rounds.roundName}»`} /></div>
       {:else}
-        <p class="kicker">ТУР {state.rounds.roundIndex + 1} ИЗ {state.rounds.roundCount}</p>
-        <h1>Тур завершён</h1>
-        <p class="sub">{state.rounds.roundName}</p>
+        <p class="kicker">ИТОГИ ЭТАПА</p>
+        <p class="stage-number">ТУР {state.rounds.roundIndex + 1}</p>
+        <h1>{state.rounds.roundName}</h1>
+        <p class="stage-label">ЗАВЕРШЁН</p>
       {/if}
     {:else if state.phase === "bets" && state.rounds?.notes}
       <p class="kicker">{state.rounds.roundName.toUpperCase()} · СТАВКИ</p>
@@ -234,13 +237,13 @@
         </div>
       </div>
     {:else if state.phase === "finished"}
-      <p class="kicker">ИГРА ЗАВЕРШЕНА</p>
-      <h1>Победители</h1>
-      <ol class="final">
-        {#each ranking as team, index (team.id)}
-          <li class:first={index === 0}><span>{medals[index] ?? `${index + 1}.`}</span><b>{team.name}</b><strong>{team.score}</strong></li>
-        {/each}
-      </ol>
+      {#if state.results}
+        <FinalResultsTable participants={state.results?.participants ?? state.teams} rounds={state.results?.rounds ?? []} participantLabel={state.results?.label ?? "Название команды"} title="Итоги игры" progressiveReveal={true} />
+      {:else}
+        <p class="kicker">ИГРА ЗАВЕРШЕНА</p>
+        <h1>Победители</h1>
+        <ol class="final">{#each state.teams as team, index (team.id)}<li class:first={index === 0}><span>{medals[index] ?? `${index + 1}.`}</span><b>{team.name}</b><strong>{team.score}</strong></li>{/each}</ol>
+      {/if}
     {/if}
   </section>
 
@@ -328,4 +331,9 @@
   .score b { font-size: 1.3em; }
   .score--out { opacity: 0.4; }
   .score--buzz { outline: 3px solid var(--quiz-theme-accent, #e0457b); }
+  /* The titles of the tours look as in the quiz */
+  .kicker { letter-spacing: .22em; font-weight: 800; }
+  .stage-number { margin: 0; font-size: clamp(1.25rem, 3vw, 2.7rem); font-weight: 750; letter-spacing: .1em; color: #ffd58a; }
+  .stage h1 { text-wrap: balance; line-height: 1.02; }
+  .stage-label { margin: 0; font-size: clamp(1rem, 2.5vw, 2rem); font-weight: 900; letter-spacing: .28em; }
 </style>

@@ -2261,6 +2261,7 @@
   function finishPaperGradingQueue() {
     stopPaperTimer();
     for (const key of paperGradingQueue) applyPaperRoundScores(key);
+    if (endingEarly) { completeGame(); return; }
     paperGradeQueueIndex = Math.max(0, paperGradingQueue.length - 1);
     paperGradeRoundKey = paperGradingQueue[paperGradeQueueIndex] ?? paperGradeRoundKey;
     // The table is shown after all sheets of the checked tours have been graded.
@@ -2782,10 +2783,35 @@
     }, 1000);
   }
 
+  // The game is ended early while sheets are being counted: after the count come the final results
+  let endingEarly = false;
   async function finishGame() {
     if (!running) return;
     const confirmed = await confirmDialog("Завершить игру?", "Вы точно хотите закончить игру? Будут показаны итоги на текущий момент.");
     if (!confirmed) return;
+    if (mode === "paper") {
+      // sheets of a tour that has not started yet do not exist
+      const played = paperRoundKeys.slice(0, paperRoundIndex + (paperPhase === "briefing" ? 0 : 1));
+      const queue = played.filter((key) => !paperRoundScored[key]);
+      if (queue.length && await confirmDialog("Посчитать очки по бланкам?", "Есть непроверенные бланки. Если отказаться, будут показаны очки по последний подсчёт.")) {
+        endingEarly = true;
+        if (paperPhase !== "grading") {
+          stopPaperTimer();
+          paperGradingQueue = queue;
+          paperGradeQueueIndex = 0;
+          paperGradeRoundKey = queue[0];
+          initPaperGradingBook(queue);
+          paperPhase = "grading";
+          setTimeout(() => broadcast(true), 0);
+        }
+        return;
+      }
+    }
+    completeGame();
+  }
+  function completeGame() {
+    endingEarly = false;
+    showProjectorFinalTable = true; // the early results are shown whatever the settings of the game are
     stopTimer();
     if (mode === "paper") paperFinished = true;
     stopPaperTimer();
@@ -4300,7 +4326,7 @@
           progressiveReveal={true}
         />
       {:else}
-        <PrizeWinnersScreen
+        <PrizeWinnersScreen rounds={projectorState.finalTableRounds ?? []}
           participants={(projectorState.teams ?? []).map((team: any, index: number) => ({ id: String(index), name: team.name, score: Number(team.score) || 0 }))}
         />
       {/if}

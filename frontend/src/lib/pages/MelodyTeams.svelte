@@ -1,6 +1,8 @@
 <!-- v1.9: team game "Угадай мелодию" (without phones). The operator plays the melody and presses the button of the team that
      answered first, then says whether the answer is right. The projector window shows the game for the room. -->
 <script lang="ts">
+  import { byStandings } from "$lib/utils/standings";
+  import FinalResultsTable from "$components/FinalResultsTable.svelte";
   import MelodyNetwork from "$lib/components/MelodyNetwork.svelte";
   import { loudnessGain } from "$lib/utils/loudness";
   import ProjectorFullscreenButton from "$components/ProjectorFullscreenButton.svelte";
@@ -107,6 +109,15 @@
     return { label: phones ? "Игрок" : "Название команды", participants: state.teams.map((team) => ({ id: team.id, name: team.name, score: team.score })), rounds };
   }
 
+  /** The final table of the quiz: the points of every tour that was played, including an unfinished one. */
+  function finalFor(state: MelodyState) {
+    const blocks = state.extra ? concertBlocks() : [];
+    const played = state.extra ? state.extra.roundIndex + 1 : 0;
+    const at = (k: number, id: string, total: number) => (k < 0 ? 0 : k === played - 1 ? total : (roundScoreSnapshots[k]?.[id] ?? 0));
+    const rounds = Array.from({ length: played }, (_, k) => ({ name: blocks[k]?.name ?? `Тур ${k + 1}`, scores: state.teams.map((team) => at(k, team.id, team.score) - at(k - 1, team.id, team.score)) }));
+    return { label: phones ? "Игрок" : "Название команды", participants: state.teams.map((team) => ({ id: team.id, name: team.name, score: team.score })), rounds };
+  }
+
   // ---- approximate time of the game -----------------------------------------------------------------------------------
   let concertDurations = $state<Record<string, number>>({});
   $effect(() => {
@@ -177,6 +188,12 @@
   let splashUrl = $state<string | null>(null);
   // intermediate results (the table of points) after the chosen tours, as in the quiz
   let intermediateOn = $state(true);
+  let finalOn = $state(true);
+  // the table reaches the projector only when the operator presses the button
+  let tableOnProjector = $state(false);
+  let endedEarly = $state(false); // then the table is shown whatever the settings are
+  let tablePhase = "";
+  function toggleTable() { tableOnProjector = !tableOnProjector; broadcast(); }
   let intermediateRounds = $state<Record<string, boolean>>({});
   let roundScoreSnapshots: Record<number, Record<string, number>> = {};
   let pauseMusic: HTMLAudioElement | undefined = $state();
@@ -236,7 +253,7 @@
   const rounds = $derived(useRounds && packV2 ? playableRounds(packV2).length : pack ? Math.max(1, Math.min(pack.rounds, playable)) : 0);
   const namedPlayers = $derived(lobbyPlayers.filter((item) => item.name));
   const buzzedTeam = $derived(view?.teams.find((team) => team.id === view?.buzzedTeamId) ?? null);
-  const ranking = $derived(view ? [...view.teams].sort((a, b) => b.score - a.score) : []);
+  const ranking = $derived(view ? byStandings(view.teams, finalFor(view).rounds) : []);
   const remaining = $derived(view ? Math.max(0, Math.ceil(view.guessTime - view.elapsed)) : 0);
 
   onMount(() => {
@@ -375,10 +392,11 @@
   }
 
   function broadcast() {
+    if (view && view.phase !== tablePhase) { tablePhase = view.phase; tableOnProjector = false; if (view.phase !== "finished") endedEarly = false; }
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { splashUrl, results: resultsFor(view), ...buildProjectorState(view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -464,7 +482,10 @@
     if (!(await confirmDialog("Завершить игру?", "Вы точно хотите закончить игру? Будут показаны итоги на текущий момент."))) return;
     undoState = null;
     engine?.finishNow();
+    endedEarly = true;
     refresh();
+    tableOnProjector = true;
+    broadcast();
   }
   function skip() { remember(); engine?.skip(); refresh(); }
   function next() {
@@ -848,7 +869,7 @@
       buzzedName: nameOf(state.buzzedTeamId),
       answerLeft: state.phase === "answering" ? answerLeft : null,
       verbal: useRounds,
-      players: state.teams.map((team) => ({ id: Number(team.id), name: team.name, score: team.score, out: team.out })),
+      players: (state.phase === "finished" ? byStandings(state.teams, finalFor(view ?? state).rounds) : state.teams).map((team) => ({ id: Number(team.id), name: team.name, score: team.score, out: team.out })),
       reveal: state.phase === "reveal" && state.song ? { title: state.song.title, artist: state.song.artist, year: state.song.year } : null,
       result: state.result ? { kind: state.result.kind, winnerId: idOf(state.result.teamId), winnerName: nameOf(state.result.teamId), points: state.result.points } : null
     };
@@ -957,6 +978,7 @@
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
       {#if useRounds && concertBlocks().length > 1}
         <label class="check"><input type="checkbox" bind:checked={intermediateOn} /> Показывать промежуточные результаты (таблицу баллов)</label>
+          <label class="check"><input type="checkbox" bind:checked={finalOn} /> Итоговая таблица в конце игры</label>
         {#if intermediateOn}
           <div class="rounds-pick">
             <p class="hint">После каких туров показывать таблицу? Можно выбрать несколько туров. После последнего тура игра сразу переходит к итогам.</p>
@@ -985,10 +1007,11 @@
     </section>
 
   {:else if view.phase === "finished"}
-    <section class="card">
+    {@const final = finalFor(view)}
+        <section class="card">
       <h1>🏆 Игра завершена</h1>
-        {#if ranking.length}<h2>{ranking.filter((team) => team.score === ranking[0].score).length > 1 ? "Ничья за первое место: " : "Победитель: "}{ranking.filter((team) => team.score === ranking[0].score).map((team) => team.name).join(", ")}</h2>{/if}
-      <ol class="final">{#each ranking as team, index (team.id)}<li><span>{["🥇", "🥈", "🥉"][ranking.findIndex((other) => other.score === team.score)] ?? `${ranking.findIndex((other) => other.score === team.score) + 1}.`}</span><b>{team.name}</b><strong>{team.score}</strong></li>{/each}</ol>
+        <FinalResultsTable participants={final.participants} rounds={final.rounds} participantLabel={final.label} title={pack.name || "Итоги игры"} />
+        {#if finalOn || endedEarly}<div class="row"><button class="btn" type="button" onclick={toggleTable}>{tableOnProjector ? "Скрыть таблицу на проекторе" : "📊 Показать таблицу на проекторе"}</button></div>{/if}
       <div class="row">
         <button class="btn" onclick={resetGame}>Играть заново</button>
         <button class="btn" onclick={appState.setHome}>В главное меню</button>
@@ -1039,7 +1062,7 @@
           <h2>Итоги тура «{view.extra.roundName}»</h2>
           {#if resultsFor(view)}
             {@const table = resultsFor(view)!}
-            <p class="hint">Таблица показана на проекторе.</p>
+            <div class="row"><button class="btn" type="button" onclick={toggleTable}>{tableOnProjector ? "Скрыть таблицу на проекторе" : "📊 Показать таблицу на проекторе"}</button></div>
             <IntermediateResultsTable participants={table.participants} rounds={table.rounds} participantLabel={phones ? "Игрок" : "Название команды"} />
           {:else}
             <p class="hint">Тур завершён. Промежуточные результаты для этого тура не показываются.</p>

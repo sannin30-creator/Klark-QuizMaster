@@ -807,7 +807,7 @@ import type { ConcertPayload } from "$stores/concertStore";
         progressiveReveal={true}
       />
     {:else}
-      <PrizeWinnersScreen
+      <PrizeWinnersScreen rounds={state.finalTableRounds ?? []}
         participants={(state.players ?? []).map((player) => ({ id: player.id, name: player.name, score: state.scores[player.id] ?? player.score ?? 0 }))}
       />
     {/if}
