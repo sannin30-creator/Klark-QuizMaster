@@ -316,6 +316,15 @@
       stopMenuMusic();
     };
   });
+  $effect(() => {
+    const onlyOne = (event: Event) => {
+      const playing = event.target as HTMLAudioElement;
+      if (!playing.loop) return;
+      for (const other of document.querySelectorAll("audio")) if (other !== playing && other.loop) other.pause();
+    };
+    document.addEventListener("play", onlyOne, true);
+    return () => document.removeEventListener("play", onlyOne, true);
+  });
 </script>
 
 {#if startupChecking}
@@ -352,7 +361,6 @@
         <span class="kind-icon">🎵</span>
         <b>Угадай мелодию</b>
         <small>Играет фрагмент песни, а участники наперегонки угадывают название или исполнителя.</small>
-        <small class="kind-lock">🔒 Только для администратора</small>
       </button>
     </div>
     <div class="version-badge">v{APP_VERSION}</div>
