@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { byStandings } from "$lib/utils/standings";
   type Participant = { id: string; name: string; score: number };
   type Round = { name: string; scores: number[] };
 
@@ -19,8 +20,7 @@
   }: Props = $props();
 
   const sortedParticipants = $derived(
-    participants.map((participant, sourceIndex) => ({ ...participant, sourceIndex }))
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, "ru"))
+    byStandings(participants.map((participant, sourceIndex) => ({ ...participant, sourceIndex })), rounds)
   );
 
   const density = $derived(

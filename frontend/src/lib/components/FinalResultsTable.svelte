@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { byStandings } from "$lib/utils/standings";
   import Crown from "$assets/icons/crown.svg?component";
   import Medal from "$assets/icons/medal.svg?component";
 
@@ -17,7 +18,7 @@
 
   let { participants, rounds = [], participantLabel = "Команда", title = "Итоги игры", subtitle = "", compact = false, progressiveReveal = false }: Props = $props();
 
-  const sortedParticipants = $derived(participants.map((participant, sourceIndex) => ({ ...participant, sourceIndex })).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, "ru")));
+  const sortedParticipants = $derived(byStandings(participants.map((participant, sourceIndex) => ({ ...participant, sourceIndex })), rounds));
   const density = $derived(Math.max(.72, Math.min(1.35, 11 / Math.max(1, sortedParticipants.length * Math.max(3, rounds.length + 2)))));
 
   // v1.14.5: a long tour name in the header pushed the column "Итого" out of the projector screen. The header is shortened

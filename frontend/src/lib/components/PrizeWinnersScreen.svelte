@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { byStandings } from "$lib/utils/standings";
   import Crown from "$assets/icons/crown.svg?component";
   import Medal from "$assets/icons/medal.svg?component";
 
@@ -7,13 +8,13 @@
   interface Props {
     participants: Participant[];
     title?: string;
+    rounds?: { scores: number[] }[];
   }
 
-  let { participants, title = "ПОБЕДИТЕЛИ ВИКТОРИНЫ!" }: Props = $props();
+  let { participants, title = "ПОБЕДИТЕЛИ ВИКТОРИНЫ!", rounds = [] }: Props = $props();
 
-  const winners = $derived([...participants]
+  const winners = $derived(byStandings(participants, rounds)
     .filter((participant) => participant?.name?.trim())
-    .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0) || a.name.localeCompare(b.name, "ru"))
     .slice(0, 3));
 </script>
 
