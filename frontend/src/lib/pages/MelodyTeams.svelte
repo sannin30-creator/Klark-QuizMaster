@@ -187,8 +187,8 @@
   // the opening screen of the game: the picture of the pack stays until the operator starts
   let splashUrl = $state<string | null>(null);
   // intermediate results (the table of points) after the chosen tours, as in the quiz
-  let intermediateOn = $state(true);
-  let finalOn = $state(true);
+  let intermediateOn = $state(false);
+  let finalOn = $state(false);
   // the table reaches the projector only when the operator presses the button
   let tableOnProjector = $state(false);
   let endedEarly = $state(false); // then the table is shown whatever the settings are
@@ -396,7 +396,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { answerHidden: view.phase === "reveal" && !answerShown && !autoNext, splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -457,6 +457,31 @@
       if (audio) audio.currentTime = Math.max(0, (state.song?.start_seconds ?? 0) + state.elapsed);
       if (state.phase === "playing" && !state.paused) void audio?.play().catch(() => {});
     }
+  }
+  // The answer reaches the projector only when the operator says so
+  let answerShown = $state(false);
+  function showAnswer() {
+    answerShown = true;
+    const extra = view?.extra;
+    if (extra?.revealAudio) playRevealAudio(extra.revealAudio, extra.revealStart ?? 0, extra.revealClip ?? 0);
+    broadcast();
+  }
+  // back to the previous question: the states before every "next" are kept
+  let past = $state.raw<{ engine: object; data: Record<string, unknown> }[]>([]);
+  function goNext() {
+    remember();
+    if (undoState) past = [...past, undoState];
+    undoState = null;
+    answerShown = false;
+    next();
+  }
+  function goBack() {
+    const last = past[past.length - 1];
+    if (!last) return;
+    past = past.slice(0, -1);
+    undoState = last;
+    answerShown = false;
+    undo();
   }
   function judge(correct: boolean) { remember(); engine?.judge(correct); refresh(); }
   // the music of the pause is the same as in the quiz
@@ -564,7 +589,7 @@
     }
     if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
     // the answer has its own music (another fragment of the song, the whole song): it replaces the melody of the question
-    if (state.phase === "reveal" && lastPhase !== "reveal" && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
+    if (state.phase === "reveal" && lastPhase !== "reveal" && autoNext && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
     if (!audio) return;
     if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
     if (state.paused && !audio.paused) resumeAfterPause = true;
@@ -654,7 +679,7 @@
 
   function imageUrlOf(uuid: string | null): string | null {
     if (!uuid) return null;
-    const image = $imageStore.find((item) => item.uuid === uuid);
+    const image = $imageStore.find((item) => String(item.uuid) === String(uuid));
     return image ? URL.createObjectURL(image.blob) : null;
   }
 
@@ -1020,7 +1045,7 @@
 
   {:else}
     <!-- GAME -->
-    <section class="card game"><div class="row"><button class="btn" type="button" onclick={endGame}>🏁 Завершить игру</button></div>
+    <section class="card game"><div class="row"><button class="btn" type="button" onclick={goBack} disabled={!past.length || past[past.length - 1].engine !== engine}>⏮ Предыдущий вопрос</button><button class="btn" type="button" onclick={endGame}>🏁 Завершить игру</button></div>
       <div class="status">
         <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
@@ -1043,7 +1068,12 @@
 
       {#if (view.phase === "playing" || view.phase === "answering") && view.guessTime > 0}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
 
-      {#if (view.phase === "intro" || view.phase === "rules") && view.extra}
+      {#if questionImageUrl && (view.phase === "ready" || view.phase === "playing" || view.phase === "answering")}
+          <div class="media-stage"><img src={questionImageUrl} alt="" /><div class="media-text">{view.extra?.promptBefore}{#if view.song?.hint}<br />💡 {view.song.hint}{/if}{#if view.extra?.comment}<br />📝 {view.extra.comment}{/if}</div></div>
+        {:else if (view.phase === "playing" || view.phase === "answering") && view.extra}
+          <p class="hint">{view.extra.promptBefore}{#if view.song?.hint} · 💡 {view.song.hint}{/if}{#if view.extra.comment}<br />📝 {view.extra.comment}{/if}</p>
+        {/if}
+        {#if (view.phase === "intro" || view.phase === "rules") && view.extra}
         <div class="reveal">
           {#if view.phase === "intro"}
             <h2>{view.extra.roundName}</h2>
@@ -1067,7 +1097,7 @@
           {:else}
             <p class="hint">Тур завершён. Промежуточные результаты для этого тура не показываются.</p>
           {/if}
-          <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{resultsFor(view) ? "▶ Продолжить игру" : "Дальше →"}</button>
+          <button class="btn btn--primary big" onclick={goNext}>{resultsFor(view) ? "▶ Продолжить игру" : "Дальше →"}</button>
         </div>
       {:else if view.extra?.mechanic === "notes_bet" && view.phase === "ready"}
         <div class="reveal">
@@ -1134,6 +1164,7 @@
           <button class="btn" onclick={endRound}>Завершить тур</button>
         </div>
       {:else if view.phase === "ready"}
+          {#if !questionImageUrl && view.extra?.comment}<p class="hint">📝 {view.extra.comment}</p>{/if}
         <button class="btn btn--primary big" onclick={play}>▶ Запустить мелодию</button>
       {:else if view.phase === "answering" && buzzedTeam}
         <div class="judge">
@@ -1150,6 +1181,8 @@
           <p>{view.song?.artist}{view.song?.year ? ` · ${view.song.year}` : ""}</p>
           {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
           {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
+            {#if revealImageUrl}<div class="media-stage"><img src={revealImageUrl} alt="" /><div class="media-text"><b>{view.song?.title}</b> {view.song?.artist}{#if view.extra?.comment}<br />{view.extra.comment}{/if}</div></div>{/if}
+            {#if !answerShown && !autoNext}<button class="btn btn--primary big" onclick={showAnswer}>📢 Показать ответ на проекторе</button>{/if}
           <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
           <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
         </div>
@@ -1242,4 +1275,8 @@
   .warn { color: #ffb4a8; }
   .board-op-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.4rem 0; }
   .board-op-row b { min-width: 12rem; }
+  .media-stage { position: relative; height: 70vh; background: #000; border-radius: 0.8rem; overflow: hidden; }
+  .media-stage img { width: 100%; height: 100%; object-fit: contain; }
+  .media-text { position: absolute; left: 2%; right: 2%; bottom: 2%; padding: 0.8rem 1rem; border-radius: 0.8rem; background: #0009; color: #fff; backdrop-filter: blur(8px); text-align: center; font-size: 1.2rem; }
+  .media-text:empty { display: none; }
 </style>

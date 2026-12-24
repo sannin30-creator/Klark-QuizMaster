@@ -214,6 +214,8 @@
       {:else if state.paused}
         <div class="buzz buzz--pause">⏸ Пауза</div>
       {/if}
+    {:else if state.phase === "reveal" && (state as { answerHidden?: boolean }).answerHidden}
+      <h1>Ответ скоро…</h1>
     {:else if state.phase === "reveal" && state.reveal}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="reveal">

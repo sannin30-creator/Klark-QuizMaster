@@ -192,7 +192,7 @@ export const MECHANICS: MechanicDef[] = [
     roundFields: [
       points(),
       { key: "min_notes", label: "Наименьшая ставка (нот)", kind: "number", min: 1, max: 50, def: 1, section: "main" },
-      { key: "max_notes", label: "Наибольшая ставка (нот)", kind: "number", min: 1, max: 100, def: 20, section: "main" },
+      { key: "max_notes", label: "Наибольшая ставка (нот)", kind: "number", min: 1, max: 100, def: 25, section: "main" },
       { key: "merge_ties", label: "Не считать связанные ноты (лиги) отдельными", kind: "bool", def: true, section: "main", help: "Одна долгая нота, разбитая в MIDI на несколько одинаковых подряд, считается за одну. Выключите, если в мелодии есть повторяющиеся ноты без паузы между ними." },
       answerTime
     ],
