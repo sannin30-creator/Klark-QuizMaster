@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SystemCheck from "$lib/components/SystemCheck.svelte";
   import UpdateButton from "$lib/components/UpdateButton.svelte";
   import { onMount } from "svelte";
   import { AppStateType, createAppState } from "$stores/state.svelte";
@@ -345,7 +346,7 @@
 {:else if appState.ty === AppStateType.Home && $gameKind === null}
   <!-- v1.8: the choice of the game, shown after the terms of use -->
   <main class="kind-select">
-    <div style="display:flex;justify-content:center;margin:0 0 1rem"><UpdateButton auto /></div>
+    <div style="display:flex;justify-content:center;margin:0 0 1rem"><UpdateButton auto /><SystemCheck /></div>
     <div class="kind-head">
       <div class="logo-mark">KLARK</div>
       <div class="subtitle">QuizMaster</div>
