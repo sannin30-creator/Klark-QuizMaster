@@ -160,6 +160,11 @@
     else if (data?.type === "concert-blocked") concertBlocked = true;
     else if (data?.type === "concert-playing") concertBlocked = false;
   }
+  function openDisplaySettings() {
+    try { if (!window.open("ms-settings:display", "_blank")) window.location.href = "ms-settings:display"; }
+    catch { window.location.href = "ms-settings:display"; }
+  }
+
   async function downloadScript() {
     recordInfo("Сценарий: кнопка нажата", { hasPack: !!packV2, desktop: !!(window as any).__TAURI__?.core?.invoke });
     if (!packV2) { errorDialog("Сценарий недоступен", "Сначала откройте пак игры."); return; }
@@ -229,6 +234,18 @@
   let audio: HTMLAudioElement | null = null;
   let audioUrl: string | null = null;
   let videoUrl: string | null = null;
+  // The clip on the operator's screen: without sound, it follows the player of the sound
+  let clipUrl = $state<string | null>(null);
+  let clipElement = $state<HTMLVideoElement>();
+  $effect(() => {
+    if (!clipUrl) return;
+    const timer = setInterval(() => {
+      if (!clipElement || !audio) return;
+      if (Math.abs(clipElement.currentTime - audio.currentTime) > 0.4) clipElement.currentTime = audio.currentTime;
+      if (audio.paused) clipElement.pause(); else void clipElement.play().catch(() => {});
+    }, 300);
+    return () => clearInterval(timer);
+  });
   let lastVideoSync = 0;
   let coverUrl: string | null = null;
   let lastPhase: MelodyState["phase"] | null = null;
@@ -552,6 +569,7 @@
     if (audio) { audio.pause(); audio.src = ""; audio = null; }
     if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
     videoUrl = null;
+    clipUrl = null;
   }
 
   function prepareAudio(state: MelodyState) {
@@ -561,7 +579,7 @@
     const media = $mediaStore.find((item) => item.uuid === state.song?.audio);
     if (!media) { errorDialog("Нет аудиофайла", `Для мелодии «${state.song?.title ?? ""}» не найден аудиофайл.`); return; }
     audioUrl = URL.createObjectURL(media.blob);
-    if (media.kind === "video") videoUrl = audioUrl; // the same file: the operator plays its sound, the projector shows the picture
+    if (media.kind === "video") videoUrl = clipUrl = audioUrl; // the same file: the operator plays its sound, the projector shows the picture
     audio = new Audio(audioUrl);
     audio.preload = "auto";
     level(audio, media.blob);
@@ -944,7 +962,7 @@
 
   {#if !view}
     <!-- SETUP -->
-    <section class="card">
+    <section class="card setup-card">
       <h1>{phones ? "▶ Игра с телефонами «Угадай мелодию»" : "👑 Командная игра «Угадай мелодию»"}</h1>
       {#if phones}
         <p class="hint">Участники подключаются со своих телефонов, жмут кнопку «Я ЗНАЮ!» и печатают ответ. Программа сама проверяет ответ (мелкие опечатки допускаются): вы только запускаете мелодии. Интернет не нужен, нужна общая Wi‑Fi сеть.</p>
@@ -957,6 +975,7 @@
         {#if pack}<span class="packinfo"><b>{pack.name}</b>{#if useRounds} · туров: {rounds} · вопросов: {playable}{:else} · мелодий в паке: {playable} · в игре: {rounds} · {pack.guess_time} сек. на мелодию{/if}</span>{:else}<span class="hint">Пак создаётся в разделе «Создать пак мелодий».</span>{/if}
       </div>
 
+<div class="setup-cols"><div class="panel">
       {#if phones}
         <h2>Подключение телефонов</h2>
         <MelodyNetwork onReady={prepareJoinInfo} />
@@ -992,6 +1011,7 @@
       <button class="btn" onclick={addTeam} disabled={teams.length >= MAX_TEAMS}>＋ Добавить команду</button>
       {/if}
 
+</div><div class="panel">
       <h2>Оформление</h2>
       <label class="field"><span>Визуальная тема экрана</span>
         <select class="input" bind:value={themeId}>
@@ -1020,6 +1040,8 @@
         <label class="check"><input type="checkbox" bind:checked={shuffleMarathon} /> Марафон: перемешать песни всех игроков (каждому выпадают случайные песни из общего набора, без повторов, в прежнем количестве)</label>
       {/if}
 
+</div></div>
+<div class="row"><button class="btn" type="button" onclick={openDisplaySettings}>🖥 Настройки дисплея Windows</button></div>
       <div class="row">
         <button type="button" class="btn" onclick={downloadScript} disabled={!pack}>📄 Сценарий для ведущего</button>
         <button type="button" class="btn" onclick={() => (concertVisible = true)} disabled={!pack}>🎤 Режим концерта{$concertSetup.enabled ? " · включён" : ""}</button>
@@ -1068,7 +1090,10 @@
 
       {#if (view.phase === "playing" || view.phase === "answering") && view.guessTime > 0}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
 
-      {#if questionImageUrl && (view.phase === "ready" || view.phase === "playing" || view.phase === "answering")}
+      {#if clipUrl && view.phase !== "intro" && view.phase !== "rules" && view.phase !== "round_end" && view.phase !== "finished"}
+          <div class="media-stage"><video bind:this={clipElement} src={clipUrl} muted playsinline></video><div class="media-text">{view.extra?.promptBefore}{#if view.song?.hint}<br />💡 {view.song.hint}{/if}{#if view.extra?.comment}<br />📝 {view.extra.comment}{/if}</div></div>
+        {/if}
+        {#if questionImageUrl && (view.phase === "ready" || view.phase === "playing" || view.phase === "answering")}
           <div class="media-stage"><img src={questionImageUrl} alt="" /><div class="media-text">{view.extra?.promptBefore}{#if view.song?.hint}<br />💡 {view.song.hint}{/if}{#if view.extra?.comment}<br />📝 {view.extra.comment}{/if}</div></div>
         {:else if (view.phase === "playing" || view.phase === "answering") && view.extra}
           <p class="hint">{view.extra.promptBefore}{#if view.song?.hint} · 💡 {view.song.hint}{/if}{#if view.extra.comment}<br />📝 {view.extra.comment}{/if}</p>
@@ -1276,7 +1301,14 @@
   .board-op-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.4rem 0; }
   .board-op-row b { min-width: 12rem; }
   .media-stage { position: relative; height: 70vh; background: #000; border-radius: 0.8rem; overflow: hidden; }
-  .media-stage img { width: 100%; height: 100%; object-fit: contain; }
+  .media-stage :is(img, video) { width: 100%; height: 100%; object-fit: contain; }
   .media-text { position: absolute; left: 2%; right: 2%; bottom: 2%; padding: 0.8rem 1rem; border-radius: 0.8rem; background: #0009; color: #fff; backdrop-filter: blur(8px); text-align: center; font-size: 1.2rem; }
   .media-text:empty { display: none; }
+  /* The settings of the coming game look as in the quiz: a header and panels side by side */
+  .setup-card { max-width: 90rem; background: transparent; border: 0; }
+  .setup-card h1 { text-align: center; margin: 0; }
+  .setup-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; align-items: start; }
+  .panel { display: grid; gap: 0.8rem; align-content: start; padding: 1.2rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--surface-light); box-shadow: 0 0.6rem 1.8rem #0004; }
+  .panel h2 { margin: 0; padding-bottom: 0.5rem; border-bottom: 2px solid var(--primary); font-size: 1.15rem; }
+  .setup-card .start { font-size: 1.3rem; padding: 1rem 2.5rem; margin-inline: auto; }
 </style>

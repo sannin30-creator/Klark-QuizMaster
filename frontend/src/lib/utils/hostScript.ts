@@ -1,3 +1,5 @@
+import { pickQuizFolder, saveLocalFile } from "$lib/api/http";
+import { errorDialog, successDialog } from "$stores/dialogStore.svelte.ts";
 import type { CreateData } from "$api/models";
 import { QuestionType } from "$api/models";
 import type { StoredMedia } from "$stores/mediaStore";
@@ -217,8 +219,16 @@ ${roundSections}
   return new Blob(["\ufeff", html], { type: "application/msword;charset=utf-8" });
 }
 
-export function saveHostScriptDoc(data: CreateData, images: StoredImage[], media: StoredMedia[], runtime?: HostScriptRuntimeOptions) {
+export async function saveHostScriptDoc(data: CreateData, images: StoredImage[], media: StoredMedia[], runtime?: HostScriptRuntimeOptions) {
   const blob = createHostScriptDoc(data, images, media, runtime);
   const safeName = (data.name || "Викторина").replace(/[\\/:*?"<>|]/g, "_").trim() || "Викторина";
-  startDownload(`Сценарий для ведущего — ${safeName}.doc`, blob);
+  const fileName = `Сценарий для ведущего — ${safeName}.doc`;
+  if (!(window as any).__TAURI__?.core?.invoke) { startDownload(fileName, blob); return; }
+  try {
+    const folder = await pickQuizFolder();
+    if (!folder) return;
+    successDialog("Сценарий сохранён", String(await saveLocalFile(blob, folder, fileName)));
+  } catch (error) {
+    errorDialog("Сценарий не сохранён", error instanceof Error ? error.message : String(error));
+  }
 }

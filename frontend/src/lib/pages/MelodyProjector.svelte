@@ -229,7 +229,7 @@
             <h1>{state.reveal.title}</h1>
             {#if state.reveal.artist}<p class="sub"><b>{state.reveal.artist}</b>{state.reveal.year ? ` · ${state.reveal.year}` : ""}</p>{/if}
             {#if state.rounds?.lyrics}<p class="sub lyrics">{state.rounds.lyrics}</p>{/if}
-        {#if state.rounds?.comment}<p class="sub note">💡 {state.rounds.comment}</p>{/if}
+        {#if state.rounds?.comment}<p class="sub fact">💡 {state.rounds.comment}</p>{/if}
           {/if}
           {#if state.result?.kind === "correct" && state.result.teamName}
             <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>
@@ -249,13 +249,6 @@
     {/if}
   </section>
 
-  {#if state && state.phase !== "finished" && state.teams.length > 0}
-    <footer class="scores">
-      {#each state.teams as team (team.id)}
-        <div class="score" class:score--out={team.out} class:score--buzz={state.phase === "answering" && team.name === state.buzzedTeamName}><span>{team.name}</span><b>{team.score}</b></div>
-      {/each}
-    </footer>
-  {/if}
 </main>
 
 <style>

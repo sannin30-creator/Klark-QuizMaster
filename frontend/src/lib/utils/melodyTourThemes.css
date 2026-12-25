@@ -49,8 +49,6 @@ main.projector:not([data-tour]) .arm, main.projector[data-tour="classic"] .arm {
 main.projector .arm--on { transform: rotate(27deg); }
 main.projector .bar { height: 1.8vh; border-radius: 1vh; box-shadow: inset 0 0.4vh 0.8vh #0009; }
 main.projector .bar__fill { border-radius: 1vh; box-shadow: inset 0 0.6vh 0.4vh #fff6, inset 0 -0.6vh 0.6vh #0006; }
-main.projector .note:not(.note--used) { box-shadow: 0 0.8vh 0 #0007, 0 1.4vh 2vh #0008, inset 0 0.4vh 0 #fff8; animation: key-float 3s ease-in-out infinite; }
-main.projector .note:nth-child(even) { animation-delay: -1.5s; }
 main.projector .reveal { animation: flip-in 0.8s cubic-bezier(.2,.9,.3,1.15) both; }
 main.projector .cover { box-shadow: 0 2.5vh 4vh #000b; }
 main.projector .winner, main.projector .buzz { animation: drop-in 0.6s cubic-bezier(.2,1.4,.4,1) both; box-shadow: 0 1vh 0 #0006, 0 2vh 3vh #0007; }
@@ -60,7 +58,6 @@ main.projector .final li:nth-child(n+3) { animation-delay: 0.3s; }
 main.projector .score { transition: translate 0.3s, box-shadow 0.3s; box-shadow: 0 0.6vh 0 #0006; }
 main.projector .score--buzz { translate: 0 -1.4vh; box-shadow: 0 2vh 2vh #0008; }
 @keyframes spin3d { to { transform: rotate(360deg); } }
-@keyframes key-float { 50% { translate: 0 -0.6vh; } }
 @keyframes flip-in { from { opacity: 0; transform: rotateX(-70deg) translateY(4vh); } to { opacity: 1; transform: none; } }
 @keyframes drop-in { from { opacity: 0; transform: translateZ(300px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { main.projector * { animation: none !important; transition: none !important; } }
@@ -69,3 +66,13 @@ main.projector .score--buzz { translate: 0 -1.4vh; box-shadow: 0 2vh 2vh #0008; 
 main.projector .reveal { width: min(96vw, 110rem); max-width: none; text-align: center; }
 main.projector .reveal :is(h1, h2) { font-size: clamp(1.8rem, 4.5vw, 5rem); line-height: 1.1; margin: 0.2em 0; text-wrap: balance; max-width: none; }
 main.projector .reveal p { font-size: clamp(1rem, 2.2vw, 2.4rem); margin: 0.2em 0; max-width: none; }
+
+/* The background of the tour's theme (it was lost, so dark text stood on a dark screen) */
+main.projector.theme-active[data-tour] { background: var(--quiz-theme-background); }
+/* The hint under the answer */
+main.projector .fact { display: block; width: auto; max-width: 70rem; aspect-ratio: auto; margin-inline: auto; }
+/* Modern look: glass cards, even rows of the board */
+main.projector .board { margin-inline: auto; }
+main.projector .board-row { grid-template-columns: minmax(14rem, 38%) 1fr; }
+main.projector .board-cat, main.projector .score { border: 1px solid #ffffff2e; box-shadow: inset 0 1px 0 #ffffff3d, 0 1rem 2.5rem #0006; backdrop-filter: blur(14px); border-radius: 1.2rem; }
+main.projector .note:not(.note--used) { border-radius: 1.2rem; background-image: linear-gradient(160deg, #ffffff66, #ffffff00 55%, #00000033); box-shadow: inset 0 1px 0 #ffffff80, 0 0.8rem 1.8rem #0007; }
