@@ -1058,4 +1058,6 @@ import type { ConcertPayload } from "$stores/concertStore";
   .paper-reveal .paper-reveal-label{font-size:clamp(1rem,2vw,2rem);opacity:.85;padding:0;background:none}
   .paper-reveal .paper-reveal-answer{display:block;font-size:clamp(2rem,6vw,5rem);line-height:1.1;font-family:var(--quiz-theme-font-answer,inherit);animation:gp-correct-flash .85s ease-in-out 2}
   .block-answer-reveal-card .paper-reveal-comment{background:var(--quiz-theme-answer-bg,rgba(0,0,0,.28));color:var(--quiz-theme-answer-text,#fff);border-radius:var(--quiz-theme-radius,.8rem)}
+  /* The text of the tour stays visible over its picture */
+  .prequestion-intro { position: relative; z-index: 5; background: #000a; color: #fff; border-radius: 0.8rem; padding: 0.6rem 1.2rem; }
 </style>

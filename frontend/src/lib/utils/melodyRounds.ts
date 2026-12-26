@@ -194,7 +194,7 @@ function prepare(round: MelodyRound, item: MelodyItem, categoryName = ""): Prepa
   }
   if (round.mechanic === "marathon") {
     const song: MelodySong = { ...base, title: text(f, "answer_title"), artist: text(f, "answer_artist"), hint: "", extra_answers: text(f, "extra_answers").split(";").map((part) => part.trim()).filter(Boolean), clip_seconds: 0, cover: null };
-    return { song, guessTime: num(s, "time_seconds", 60), view: { ...empty, points: num(s, "points", 100), answerSeconds: 15, revealSeconds: 0, answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist") } };
+    return { song, guessTime: num(s, "time_seconds", 60), view: { ...empty, points: num(s, "points", 100), answerSeconds: 15, revealSeconds: 0, answerMain: text(f, "answer_title"), answerSub: text(f, "answer_artist"), revealImage: file(f, "answer_image") } };
   }
   if (round.mechanic === "categories") {
     const clip = full ? 0 : num(f, "clip_seconds", 20);
@@ -335,7 +335,7 @@ export class MelodyRoundsEngine {
     const step = this.steps[this._step];
     const settings = step ? this.rounds[step.round].settings : {};
     const min = Math.max(1, Math.round(num(settings, "min_notes", 1)));
-    return { min, max: Math.max(min, Math.round(num(settings, "max_notes", 20))) };
+    return { min, max: Math.max(min, Math.round(num(settings, "max_notes", 25)), 25) };
   }
 
   /** notes: the operator wrote down the bets of the teams (teamId -> number of notes). Teams without a valid bet do not take part. */
@@ -712,7 +712,7 @@ export class MelodyRoundsEngine {
       if (!this._prepared) {
         const points = round.mechanic === "classic" ? num(round.settings, "base_points", 1) : num(round.settings, "points", 0);
         extra.points = points;
-        if (round.mechanic === "notes_bet") extra.rulesText = `${def.rules} Ставка: от ${num(round.settings, "min_notes", 1)} до ${num(round.settings, "max_notes", 20)} нот. За правильный ответ: ${points}.`;
+        if (round.mechanic === "notes_bet") extra.rulesText = `${def.rules} Ставка: от ${num(round.settings, "min_notes", 1)} до ${Math.max(25, num(round.settings, "max_notes", 25))} нот. За правильный ответ: ${points}.`;
         else if (round.mechanic === "marathon") extra.rulesText = `${def.rules} Время каждому игроку: ${num(round.settings, "time_seconds", 60)} сек. За каждую угаданную песню: ${points}.`;
         else if (points > 0) extra.rulesText = `${def.rules} За правильный ответ: ${points}.`;
       }

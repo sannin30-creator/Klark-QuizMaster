@@ -35,7 +35,7 @@
       if (event.data?.type === "melody-video-sync" && clipEl) {
         const { time, playing } = event.data as { time: number; playing: boolean };
         if (Number.isFinite(time) && Math.abs(clipEl.currentTime - time) > 0.4) clipEl.currentTime = time;
-        if (playing && clipEl.paused) void clipEl.play().catch(() => {});
+        if (playing && clipEl.paused && !clipEl.ended) void clipEl.play().catch(() => {});
         if (!playing && !clipEl.paused) clipEl.pause();
       }
       if (event.data?.type === "state") {
@@ -234,7 +234,7 @@
           {#if state.result?.kind === "correct" && state.result.teamName}
             <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>
           {:else}
-            <div class="winner winner--none">{state.result?.kind === "skipped" ? "Мелодия пропущена" : "Никто не угадал"}</div>
+            {#if state.result?.kind !== "skipped"}<div class="winner winner--none">Никто не угадал</div>{/if}
           {/if}
         </div>
       </div>
@@ -331,4 +331,10 @@
   .stage-number { margin: 0; font-size: clamp(1.25rem, 3vw, 2.7rem); font-weight: 750; letter-spacing: .1em; color: #ffd58a; }
   .stage h1 { text-wrap: balance; line-height: 1.02; }
   .stage-label { margin: 0; font-size: clamp(1rem, 2.5vw, 2rem); font-weight: 900; letter-spacing: .28em; }
+  /* Pictures fill the whole screen, the text stands over them at the bottom */
+  .stage:has(.intro-image:not(.intro-image--small), .qimg, .cover) { justify-content: flex-end; }
+  .intro-image:not(.intro-image--small), .qimg, .cover { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; object-fit: contain; border-radius: 0; background: #000; z-index: 0; }
+  .stage:has(.intro-image:not(.intro-image--small), .qimg, .cover) :global(:not(img):is(h1, h2, p, .sub, .winner, .timer, .bar)) { position: relative; z-index: 1; }
+  .stage:has(.intro-image:not(.intro-image--small), .qimg, .cover) :global(:is(h1, h2, p)) { background: #000a; color: #fff; backdrop-filter: blur(8px); border-radius: 0.8rem; padding: 0.2em 0.8em; margin: 0.15em auto; }
+  .clip__video { width: 100%; height: 100%; object-fit: contain; }
 </style>

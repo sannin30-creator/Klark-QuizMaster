@@ -170,7 +170,7 @@
     if (!packV2) { errorDialog("Сценарий недоступен", "Сначала откройте пак игры."); return; }
     try {
       const names = phones ? namedPlayers.map((item) => item.name) : teams.map((team) => team.name.trim()).filter(Boolean);
-      const { fileName, blob } = buildMelodyHostScript(packV2, names, phones ? "Игра с телефонов" : "Командная игра", $concertSetup);
+      const { fileName, blob } = buildMelodyHostScript(packV2, names, phones ? "Игра с телефонов" : "Командная игра", $concertSetup, shuffleMarathon);
       if ((window as any).__TAURI__?.core?.invoke) {
         // В установленной программе скачивание через браузер не срабатывает: файл кладётся в выбранную папку.
         const folder = await pickQuizFolder();
@@ -413,7 +413,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { answerHidden: view.phase === "reveal" && !answerShown && !autoNext, splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { answerHidden: view.phase === "reveal" && !answerShown, splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -454,10 +454,20 @@
   function buzz(teamId: string) { if (engine?.buzz(teamId)) refresh(); }
   // The last decision of the operator can be taken back: the state of the game before it is kept
   let undoState = $state.raw<{ engine: object; data: Record<string, unknown> } | null>(null);
+  function copy<V>(value: V, seen = new Map<unknown, unknown>()): V {
+    if (value === null || typeof value !== "object" || value instanceof Blob) return value;
+    if (seen.has(value)) return seen.get(value) as V;
+    const result: any = Array.isArray(value) ? [] : value instanceof Map ? new Map() : value instanceof Set ? new Set() : Object.create(Object.getPrototypeOf(value));
+    seen.set(value, result);
+    if (value instanceof Map) value.forEach((item, key) => result.set(key, copy(item, seen)));
+    else if (value instanceof Set) value.forEach((item) => result.add(copy(item, seen)));
+    else for (const key of Object.keys(value as object)) result[key] = copy((value as any)[key], seen);
+    return result;
+  }
   function remember() {
     if (!engine) return;
     const data = Object.fromEntries(Object.entries(engine).filter(([, value]) => typeof value !== "function"));
-    try { undoState = { engine, data: structuredClone(data) }; } catch { undoState = null; }
+    try { undoState = { engine, data: copy(data) }; } catch { undoState = null; }
   }
   function undo() {
     if (!engine || undoState?.engine !== engine) return;
@@ -477,19 +487,32 @@
   }
   // The answer reaches the projector only when the operator says so
   let answerShown = $state(false);
+  let answerTimer: ReturnType<typeof setTimeout> | null = null;
   function showAnswer() {
-    answerShown = true;
-    const extra = view?.extra;
-    if (extra?.revealAudio) playRevealAudio(extra.revealAudio, extra.revealStart ?? 0, extra.revealClip ?? 0);
+    if (!view || view.phase !== "reveal" || answerTimer) return;
+    const extra = view.extra;
+    const music = extra?.revealAudio ?? view.song?.audio;
+    if (music) playRevealAudio(music, extra?.revealStart ?? 0, extra?.revealClip ?? 0);
+    answerTimer = setTimeout(() => { answerTimer = null; if (view?.phase === "reveal") { answerShown = true; broadcast(); } }, music ? 3000 : 0);
+    broadcast();
+  }
+  function stopPlayback() {
+    stopAudio();
+    if (bgAudio) { bgAudio.pause(); bgAudio.currentTime = bgAudio.duration || 0; }
     broadcast();
   }
   // back to the previous question: the states before every "next" are kept
   let past = $state.raw<{ engine: object; data: Record<string, unknown> }[]>([]);
-  function goNext() {
+  function goStep() {
     remember();
     if (undoState) past = [...past, undoState];
     undoState = null;
     answerShown = false;
+    if (answerTimer) clearTimeout(answerTimer);
+    answerTimer = null;
+  }
+  function goNext() {
+    goStep();
     next();
   }
   function goBack() {
@@ -607,7 +630,8 @@
     }
     if (state.phase === "ready" && lastPhase !== "ready") prepareAudio(state);
     // the answer has its own music (another fragment of the song, the whole song): it replaces the melody of the question
-    if (state.phase === "reveal" && lastPhase !== "reveal" && autoNext && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
+    if (state.phase === "reveal" && lastPhase !== "reveal") { stopAudio(); answerShown = false; if (autoNext) queueMicrotask(showAnswer); }
+    if (false && lastPhase !== "reveal" && autoNext && state.extra?.revealAudio) { playRevealAudio(state.extra.revealAudio, state.extra.revealStart ?? 0, state.extra.revealClip ?? 0); return; }
     if (!audio) return;
     if (state.phase === "playing" && lastPhase === "ready") audio.currentTime = Math.max(0, state.song?.start_seconds ?? 0);
     if (state.paused && !audio.paused) resumeAfterPause = true;
@@ -648,7 +672,7 @@
       const current = audio;
       current.addEventListener("loadedmetadata", () => { if (audio === current && engine) { engine.setGuessTime(current.duration); refresh(); } });
     }
-    audio.loop = true;
+    audio.loop = false;
   }
 
   function playRevealAudio(uuid: string, start = 0, clip = 0) {
@@ -676,12 +700,12 @@
   }
 
   function syncBackground(state: MelodyState) {
-    const uuid = state.phase === "intro" || state.phase === "rules" ? (state.extra?.backgroundAudio ?? null) : null;
+    const uuid = state.phase === "intro" || state.phase === "rules" || state.phase === "round_end" ? (state.extra?.backgroundAudio ?? null) : null;
     if (!uuid) { stopBackground(); return; }
     bgVolume = Math.max(0, Math.min(1, (state.extra?.backgroundVolume ?? 60) / 100));
     if (bgAudio && bgKey === uuid) {
       bgAudio.volume = bgVolume * gameVolume;
-      if (state.paused) bgAudio.pause(); else if (bgAudio.paused) bgAudio.play().catch(() => { /* by hand */ });
+      if (state.paused) bgAudio.pause(); else if (bgAudio.paused && !bgAudio.ended) bgAudio.play().catch(() => { /* by hand */ });
       return;
     }
     stopBackground();
@@ -689,7 +713,7 @@
     if (!media) return;
     bgUrl = URL.createObjectURL(media.blob);
     bgAudio = new Audio(bgUrl);
-    bgAudio.loop = true;
+    bgAudio.loop = false;
     bgAudio.volume = bgVolume * gameVolume;
     bgKey = uuid;
     bgAudio.play().catch(() => { /* the operator can start the sound by hand */ });
@@ -724,6 +748,7 @@
   }
 
   function pickCell(id: string) {
+    goStep();
     if (engine instanceof MelodyRoundsEngine) { engine.pickCell(id); refresh(); }
   }
 
@@ -810,6 +835,7 @@
   }
 
   function proceed() {
+    goStep();
     if (engine instanceof MelodyRoundsEngine) { engine.proceed(); refresh(); }
   }
 
@@ -1067,7 +1093,7 @@
 
   {:else}
     <!-- GAME -->
-    <section class="card game"><div class="row"><button class="btn" type="button" onclick={goBack} disabled={!past.length || past[past.length - 1].engine !== engine}>⏮ Предыдущий вопрос</button><button class="btn" type="button" onclick={endGame}>🏁 Завершить игру</button></div>
+    <section class="card game"><div class="row"><button class="btn" type="button" onclick={goBack} disabled={!past.length || past[past.length - 1].engine !== engine}>⏮ Предыдущий вопрос</button><button class="btn" type="button" onclick={stopPlayback}>⏹ Завершить воспроизведение</button><button class="btn" type="button" onclick={endGame}>🏁 Завершить игру</button></div>
       <div class="status">
         <b>{view.extra ? `Тур ${view.extra.roundIndex + 1} из ${view.extra.roundCount}: ${view.extra.roundName}` : `Мелодия ${view.round + 1} из ${view.total}`}{view.extra && view.phase !== "intro" && view.phase !== "rules" ? ` · вопрос ${view.extra.questionIndex + 1} из ${view.extra.questionCount}` : ""}</b>
         <span class="phase">
@@ -1207,7 +1233,7 @@
           {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
           {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
             {#if revealImageUrl}<div class="media-stage"><img src={revealImageUrl} alt="" /><div class="media-text"><b>{view.song?.title}</b> {view.song?.artist}{#if view.extra?.comment}<br />{view.extra.comment}{/if}</div></div>{/if}
-            {#if !answerShown && !autoNext}<button class="btn btn--primary big" onclick={showAnswer}>📢 Показать ответ на проекторе</button>{/if}
+            {#if !answerShown}<button class="btn btn--primary big" onclick={showAnswer}>📢 Показать ответ на проекторе</button>{/if}
           <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
           <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
         </div>
