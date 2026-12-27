@@ -1,5 +1,6 @@
 <!-- v1.9: projector screen of the team game "Угадай мелодию". It only shows what the operator window sends. -->
 <script lang="ts">
+  import { fitStage } from "$lib/utils/fitStage";
   import Lottie from "$lib/components/Lottie.svelte";
   import FinalResultsTable from "$components/FinalResultsTable.svelte";
   import { onMount } from "svelte";
@@ -72,6 +73,12 @@
   );
   const themeKind = $derived(theme ? resolveThemeScreenKind(theme, screenKind) : screenKind);
   const screen = $derived(theme ? themeScreen(theme, themeKind) : null);
+  const painted = $derived.by(() => {
+    const menu = theme?.screens?.menu;
+    if (!theme || screen?.background_image || !menu?.background_image) return theme;
+    return { ...theme, screens: { ...theme.screens, [themeKind]: { ...(screen ?? menu), background_image: menu.background_image, background_fit: menu.background_fit } } } as VisualTheme;
+  });
+  const background = $derived(painted?.screens?.[themeKind]?.background_image ?? "");
   let clipEl: HTMLVideoElement | undefined = $state();
   const clipOn = $derived(!!state?.videoUrl && (state.phase === "playing" || state.phase === "answering" || state.phase === "reveal"));
   /** The caption of the clip: the hint or the answer. Without any text there is no caption at all. */
@@ -79,7 +86,7 @@
     if (!state) return [];
     if (state.phase === "reveal") {
       const lines = state.reveal ? [state.reveal.title, [state.reveal.artist, state.reveal.year].filter(Boolean).join(" · ")] : [];
-      if (state.result?.kind === "correct" && state.result.teamName) lines.push(`✅ Угадали: ${state.result.teamName} +${state.result.points}`);
+      if (state.result?.kind === "correct" && state.result.teamName) lines.push(`✅ ${state.result.teamName} +${state.result.points}`);
       return lines.filter(Boolean);
     }
     return [state.rounds?.promptBefore ?? "", state.maskedTitle, state.artistHint ? `Исполнитель: ${state.artistHint}` : "", state.textHint ? `Подсказка: ${state.textHint}` : ""].filter(Boolean);
@@ -90,7 +97,8 @@
   const medals = ["🥇", "🥈", "🥉"];
 </script>
 
-<main class="projector" class:theme-active={!!theme} data-tour={tourOfTheme(theme)} style={themeCss(theme, themeKind)}>
+<main class="projector" class:theme-active={!!theme} data-tour={tourOfTheme(theme)} style={themeCss(painted, themeKind)}>
+  {#if background.startsWith("data:video/")}<video class="theme-video" autoplay muted loop playsinline src={background}></video>{/if}
   <audio bind:this={music} src={(state as { menuTrackUrl?: string } | null)?.menuTrackUrl ?? "/media/Colorful-Flowers(chosic.com).mp3"} loop preload="auto" aria-hidden="true"></audio>
   {#if screen?.decorations?.length}
     <div class="theme-decorations" aria-hidden="true">
@@ -115,7 +123,7 @@
     <div class="splash"><img src={splash} alt="" /></div>
   {/if}
 
-  <section class="stage">
+  <section class="stage" use:fitStage>
     {#if !state}
       <p class="kicker">KLARK.QUIZMASTER</p>
       <h1>Угадай мелодию</h1>
@@ -229,7 +237,6 @@
         <div class="reveal__text">
           {#if state.rounds?.hasGap}
             <p class="song-text">{state.rounds.promptBefore}<span class="gap gap--word" class:gap--blink={state.rounds.blink}>{state.reveal.title}</span>{state.rounds.promptAfter}</p>
-            {#if state.rounds.fullText}<p class="sub">{state.rounds.fullText}</p>{/if}
           {:else}
             {#if state.rounds?.mechanic === "reverse"}<p class="sub">▶ А теперь как надо</p>{/if}
             <h1>{state.reveal.title}</h1>
@@ -239,7 +246,7 @@
           {/if}
           {#if state.result?.kind === "correct" && state.result.teamName}
             <Lottie name="confetti" />
-            <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>
+            <div class="winner">✅ <b>{state.result.teamName}</b> +{state.result.points}</div>
           {:else}
             {#if state.result?.kind !== "skipped"}<div class="winner winner--none">Никто не угадал</div>{/if}
           {/if}
@@ -348,4 +355,6 @@
   .piano { display: flex; gap: 0.4vw; justify-content: center; }
   .piano i { width: 3.6vw; height: 22vh; border-radius: 0 0 0.6vw 0.6vw; background: linear-gradient(#ddd, #fff); box-shadow: 0 1.2vh 0 #999, 0 2vh 3vh #0009; animation: press 2.38s ease-in-out infinite; }
   @keyframes press { 0%, 14%, 100% { transform: none; } 7% { transform: translateY(1.2vh); background: #ffd58a; } }
+  .theme-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; pointer-events: none; }
+  .theme-video ~ .stage { position: relative; z-index: 1; }
 </style>
