@@ -1,5 +1,6 @@
 <!-- v1.9: projector screen of the team game "Угадай мелодию". It only shows what the operator window sends. -->
 <script lang="ts">
+  import Lottie from "$lib/components/Lottie.svelte";
   import FinalResultsTable from "$components/FinalResultsTable.svelte";
   import { onMount } from "svelte";
   import { MELODY_CHANNEL, type MelodyProjectorState } from "$lib/utils/melodyProjector";
@@ -194,7 +195,10 @@
       {#if state.rounds?.questionImage}
         <img class="qimg" src={state.rounds.questionImage} alt="" />
       {:else}
-        <div class="deck"><div class="disc" class:disc--spin={state.phase === "playing" && !state.paused} aria-hidden="true">♫</div><i class="arm" class:arm--on={state.phase === "playing" && !state.paused} aria-hidden="true"></i></div>
+        {@const tour = tourOfTheme(theme)}
+        {@const sounding = state.phase === "playing" && !state.paused}
+        <Lottie name={tour === "reverse" ? "cassette" : tour === "artist" ? "singer" : tour === "marathon" ? "walk" : tour === "notes_bet" || tour === "missing_word" ? "note" : "vinyl"} playing={sounding} />
+        <Lottie name="waves" playing={sounding} />
       {/if}
       <div class="timer" aria-label="Осталось секунд">{remaining}</div>
       <div class="bar"><div class="bar__fill" style={`width:${(1 - progress) * 100}%`}></div></div>
@@ -232,6 +236,7 @@
         {#if state.rounds?.comment}<p class="sub fact">💡 {state.rounds.comment}</p>{/if}
           {/if}
           {#if state.result?.kind === "correct" && state.result.teamName}
+            <Lottie name="confetti" />
             <div class="winner">✅ Угадали: <b>{state.result.teamName}</b> +{state.result.points}</div>
           {:else}
             {#if state.result?.kind !== "skipped"}<div class="winner winner--none">Никто не угадал</div>{/if}
