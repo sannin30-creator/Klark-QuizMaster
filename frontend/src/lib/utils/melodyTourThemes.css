@@ -35,7 +35,6 @@
 .projector[data-tour="categories"] .note { border-radius: 0.3rem 0.3rem 1.2rem 1.2rem; box-shadow: 0 0 1.2rem #2ee6e6aa; color: #120526; }
 
 /* Объём: сцена с перспективой, пластинка с тонармом, клавиши, карточки */
-main.projector .stage { perspective: 1200px; }
 main.projector .deck { position: relative; display: grid; place-items: center; }
 main.projector .disc { rotate: x 36deg; box-shadow: 0 0.5rem 0 #050505, 0 2.2rem 2.5rem #000a; }
 main.projector:not([data-tour]) .disc, main.projector[data-tour="classic"] .disc { position: relative; animation: none; font-size: 0; background: conic-gradient(from 20deg, #0000, #ffffff40 30deg, #0000 75deg 180deg, #ffffff2b 215deg, #0000 260deg), repeating-radial-gradient(circle, #0b0b0d 0 2px, #222226 3px 4px); }
@@ -49,7 +48,6 @@ main.projector:not([data-tour]) .arm, main.projector[data-tour="classic"] .arm {
 main.projector .arm--on { transform: rotate(27deg); }
 main.projector .bar { height: 1.8vh; border-radius: 1vh; box-shadow: inset 0 0.4vh 0.8vh #0009; }
 main.projector .bar__fill { border-radius: 1vh; box-shadow: inset 0 0.6vh 0.4vh #fff6, inset 0 -0.6vh 0.6vh #0006; }
-main.projector .reveal { animation: flip-in 0.8s cubic-bezier(.2,.9,.3,1.15) both; }
 main.projector .cover { box-shadow: 0 2.5vh 4vh #000b; }
 main.projector .winner, main.projector .buzz { animation: drop-in 0.6s cubic-bezier(.2,1.4,.4,1) both; box-shadow: 0 1vh 0 #0006, 0 2vh 3vh #0007; }
 main.projector .final li { animation: flip-in 0.7s ease-out both; }
@@ -68,7 +66,7 @@ main.projector .reveal :is(h1, h2) { font-size: clamp(1.8rem, 4.5vw, 5rem); line
 main.projector .reveal p { font-size: clamp(1rem, 2.2vw, 2.4rem); margin: 0.2em 0; max-width: none; }
 
 /* The background of the tour's theme (it was lost, so dark text stood on a dark screen) */
-main.projector.theme-active[data-tour] { background: var(--quiz-theme-background); }
+main.projector.theme-active[data-tour]:not([style*="--quiz-theme-background-image:url"]) { background: var(--quiz-theme-background); }
 /* The hint under the answer */
 main.projector .fact { display: block; width: auto; max-width: 70rem; aspect-ratio: auto; margin-inline: auto; }
 /* Modern look: glass cards, even rows of the board */
@@ -79,3 +77,6 @@ main.projector .note:not(.note--used) { border-radius: 1.2rem; background-image:
 
 /* Categories: only the drawing of a note, the button itself is invisible */
 main.projector .board .note:not(.note--used) { background: none; border: 0; box-shadow: none; color: #fff; font-size: clamp(2.5rem, 8vh, 6rem); text-shadow: 0 0.3rem 0.8rem #000, 0 0 1.5rem #ffd58a; }
+
+/* The font chosen for the theme reaches the ordinary text too */
+main.projector.theme-active :is(p, .sub, .board-cat, li, .winner) { font-family: var(--quiz-theme-font-question, var(--quiz-theme-font-ui)); }

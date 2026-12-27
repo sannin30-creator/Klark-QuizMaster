@@ -66,7 +66,7 @@
   let teams = $state<{ id: string; name: string }[]>([{ id: v4(), name: "Команда 1" }, { id: v4(), name: "Команда 2" }]);
   // the old base themes are not offered any more, but a pack that already uses one still finds it
   const themes: VisualTheme[] = [...melodyTourThemes(), ...readSavedThemes()];
-  const knownThemes: VisualTheme[] = [...builtInThemes(), ...themes];
+  const knownThemes: VisualTheme[] = [...builtInThemes(), ...melodyTourThemes(), ...themes];
   let themeId = $state(AUTO_TOUR_THEME);
 
   // ---- режим концерта и сценарий -----------------------------------------------------------------------------------
@@ -413,7 +413,7 @@
     if (!channel) return;
     if (!view || !pack) { channel.postMessage({ type: "state", state: null, theme: projectorTheme }); return; }
     const concert = concertPayload ? { ...concertPayload, paused: concertPaused } : null;
-    const message: Record<string, unknown> = { type: "state", state: { answerHidden: view.phase === "reveal" && !answerShown, splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
+    const message: Record<string, unknown> = { type: "state", state: { menuTrackUrl, answerHidden: view.phase === "reveal" && !answerShown, splashUrl, results: !tableOnProjector ? null : view.phase === "finished" ? finalFor(view) : resultsFor(view), ...buildProjectorState(view.phase === "finished" ? { ...view, teams: ranking } : view, pack.name, coverUrl, { introImage: introImageUrl, revealImage: revealImageUrl, question: ["ready", "playing", "answering"].includes(view.phase) ? questionImageUrl : null, video: ["playing", "answering", "reveal"].includes(view.phase) ? videoUrl : null }), concert } };
     if (themeDirty) { message.theme = projectorTheme; themeDirty = false; }
     channel.postMessage(message);
     broadcastPhones();
@@ -503,6 +503,21 @@
   }
   // back to the previous question: the states before every "next" are kept
   let past = $state.raw<{ engine: object; data: Record<string, unknown> }[]>([]);
+  const soloTurn = $derived(view?.extra?.mechanic === "marathon" && view.phase === "playing");
+  function stopTurn() { if (view?.extra?.turn) buzz(view.extra.turn.teamId); }
+  function onSpace(event: KeyboardEvent) {
+    if (event.code !== "Space" || !soloTurn || event.repeat || (event.target as HTMLElement)?.closest?.("input, textarea, select")) return;
+    event.preventDefault();
+    stopTurn();
+  }
+  // the author of the evening can add a melody of their own for the start screen
+  let menuTrackUrl = $state<string | null>(null);
+  function chooseMenuTrack(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    if (menuTrackUrl) URL.revokeObjectURL(menuTrackUrl);
+    menuTrackUrl = file ? URL.createObjectURL(file) : null;
+    broadcast();
+  }
   function goStep() {
     remember();
     if (undoState) past = [...past, undoState];
@@ -975,7 +990,7 @@
   }) : null);
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={(event) => { onSpace(event); if (!event.defaultPrevented) onKeydown(event); }} />
 
 <main class="mt">
   <header class="mt-top">
@@ -1024,8 +1039,8 @@
           {/each}
         </div>
       {:else}
-      <h2>Команды</h2>
-      <div class="teams">
+      <h2 class:hidden={soloTurn}>Команды</h2>
+      <div class="teams" class:hidden={soloTurn}>
         {#each teams as team, index (team.id)}
           <div class="team-row">
             <span class="num">{index + 1}</span>
@@ -1039,13 +1054,7 @@
 
 </div><div class="panel">
       <h2>Оформление</h2>
-      <label class="field"><span>Визуальная тема экрана</span>
-        <select class="input" bind:value={themeId}>
-          <option value={AUTO_TOUR_THEME}>Своё оформление для каждого тура</option>
-          <option value="">Без темы (стандартный вид)</option>
-          {#each themes as theme (theme.id)}<option value={theme.id}>{themeTitle(theme)}</option>{/each}
-        </select>
-      </label>
+        <label class="field"><span>Мелодия заставки на проекторе (необязательно)</span><input type="file" accept="audio/*" onchange={chooseMenuTrack} /></label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
       {#if useRounds && concertBlocks().length > 1}
         <label class="check"><input type="checkbox" bind:checked={intermediateOn} /> Показывать промежуточные результаты (таблицу баллов)</label>
@@ -1116,12 +1125,8 @@
 
       {#if (view.phase === "playing" || view.phase === "answering") && view.guessTime > 0}<div class="bar"><div class="bar__fill" style={`width:${Math.max(0, 100 - (view.elapsed / view.guessTime) * 100)}%`}></div></div>{/if}
 
-      {#if clipUrl && view.phase !== "intro" && view.phase !== "rules" && view.phase !== "round_end" && view.phase !== "finished"}
-          <div class="media-stage"><video bind:this={clipElement} src={clipUrl} muted playsinline></video><div class="media-text">{view.extra?.promptBefore}{#if view.song?.hint}<br />💡 {view.song.hint}{/if}{#if view.extra?.comment}<br />📝 {view.extra.comment}{/if}</div></div>
-        {/if}
-        {#if questionImageUrl && (view.phase === "ready" || view.phase === "playing" || view.phase === "answering")}
-          <div class="media-stage"><img src={questionImageUrl} alt="" /><div class="media-text">{view.extra?.promptBefore}{#if view.song?.hint}<br />💡 {view.song.hint}{/if}{#if view.extra?.comment}<br />📝 {view.extra.comment}{/if}</div></div>
-        {:else if (view.phase === "playing" || view.phase === "answering") && view.extra}
+      
+        {#if (view.phase === "playing" || view.phase === "answering") && view.extra}
           <p class="hint">{view.extra.promptBefore}{#if view.song?.hint} · 💡 {view.song.hint}{/if}{#if view.extra.comment}<br />📝 {view.extra.comment}{/if}</p>
         {/if}
         {#if (view.phase === "intro" || view.phase === "rules") && view.extra}
@@ -1187,7 +1192,7 @@
       {:else if view.extra?.mechanic === "marathon" && view.phase === "playing" && view.extra.turn}
         <div class="judge">
           <p>Играет: <b>{view.extra.turn.teamName}</b> · угадано: {view.extra.turn.correct} · мелодия {view.extra.turn.songNumber} из {view.extra.turn.deckSize}</p>
-          <button class="btn btn--primary big" onclick={() => view?.extra?.turn && buzz(view.extra.turn.teamId)}>⏹ Стоп: игрок узнал песню</button>
+          <button class="btn btn--primary big stop-turn" onclick={stopTurn}>⏹ СТОП (пробел): игрок узнал песню</button>
         </div>
       {:else if view.extra?.mechanic === "marathon" && view.phase === "turn_end" && view.extra.turn}
         <div class="reveal">
@@ -1232,7 +1237,6 @@
           <p>{view.song?.artist}{view.song?.year ? ` · ${view.song.year}` : ""}</p>
           {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
           {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
-            {#if revealImageUrl}<div class="media-stage"><img src={revealImageUrl} alt="" /><div class="media-text"><b>{view.song?.title}</b> {view.song?.artist}{#if view.extra?.comment}<br />{view.extra.comment}{/if}</div></div>{/if}
             {#if !answerShown}<button class="btn btn--primary big" onclick={showAnswer}>📢 Показать ответ на проекторе</button>{/if}
           <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
           <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
@@ -1337,4 +1341,6 @@
   .panel { display: grid; gap: 0.8rem; align-content: start; padding: 1.2rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--surface-light); box-shadow: 0 0.6rem 1.8rem #0004; }
   .panel h2 { margin: 0; padding-bottom: 0.5rem; border-bottom: 2px solid var(--primary); font-size: 1.15rem; }
   .setup-card .start { font-size: 1.3rem; padding: 1rem 2.5rem; margin-inline: auto; }
+  .hidden { display: none !important; }
+  .stop-turn { width: 100%; font-size: 1.8rem; padding: 1.5rem; background: #d62828; }
 </style>

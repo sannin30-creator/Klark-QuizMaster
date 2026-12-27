@@ -52,7 +52,7 @@
 
   const concert = $derived((state as (MelodyProjectorState & { concert?: (ConcertPayload & { paused: boolean }) | null }) | null)?.concert ?? null);
   const splash = $derived((state as (MelodyProjectorState & { splashUrl?: string | null }) | null)?.splashUrl ?? null);
-  const musicOn = $derived(!preview && !concert && (!state || state.phase === "lobby" || state.phase === "finished"));
+  const musicOn = $derived(!preview && !concert && (!state || state.phase === "lobby"));
   $effect(() => {
     if (!music) return;
     music.volume = Math.max(0, Math.min(1, 0.55 * gameVolume));
@@ -67,7 +67,8 @@
       : state.phase === "playing" || state.phase === "answering" ? "melody-play"
       : state.phase === "reveal" ? "melody-reveal"
       : state.phase === "finished" ? "final"
-      : "game-intro"
+      : state.phase === "rules" ? "menu"
+    : "game-intro"
   );
   const themeKind = $derived(theme ? resolveThemeScreenKind(theme, screenKind) : screenKind);
   const screen = $derived(theme ? themeScreen(theme, themeKind) : null);
@@ -90,7 +91,7 @@
 </script>
 
 <main class="projector" class:theme-active={!!theme} data-tour={tourOfTheme(theme)} style={themeCss(theme, themeKind)}>
-  <audio bind:this={music} src="/media/Colorful-Flowers(chosic.com).mp3" loop preload="auto" aria-hidden="true"></audio>
+  <audio bind:this={music} src={(state as { menuTrackUrl?: string } | null)?.menuTrackUrl ?? "/media/Colorful-Flowers(chosic.com).mp3"} loop preload="auto" aria-hidden="true"></audio>
   {#if screen?.decorations?.length}
     <div class="theme-decorations" aria-hidden="true">
       {#each screen.decorations as decoration}
@@ -145,6 +146,7 @@
       <p class="sub intro-text">{state.rounds.promptBefore}</p>
       <p class="sub">Ставка: от <b>{state.rounds.notes.minNotes}</b> до <b>{state.rounds.notes.maxNotes}</b> нот</p>
     {:else if state.phase === "notes" && state.rounds?.notes}
+      <div class="piano" aria-hidden="true">{#each Array.from({ length: 14 }) as _, key}<i style="animation-delay: {((key * 5) % 14) * 0.17}s"></i>{/each}</div>
       <p class="kicker">{state.rounds.roundName.toUpperCase()} · ПОПЫТКА {state.rounds.notes.attemptNumber} ИЗ {state.rounds.notes.bets.length}</p>
       <h1>Играет {state.rounds.notes.attemptBet} {state.rounds.notes.attemptBet === 1 ? "нота" : state.rounds.notes.attemptBet < 5 ? "ноты" : "нот"}</h1>
       <p class="sub intro-text">{state.rounds.promptBefore}</p>
@@ -219,7 +221,7 @@
         <div class="buzz buzz--pause">⏸ Пауза</div>
       {/if}
     {:else if state.phase === "reveal" && (state as { answerHidden?: boolean }).answerHidden}
-      <h1>Ответ скоро…</h1>
+      {#if state.reveal?.coverUrl}<img class="cover" src={state.reveal.coverUrl} alt="" />{:else}<h1>Ответ скоро…</h1>{/if}
     {:else if state.phase === "reveal" && state.reveal}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="reveal">
@@ -342,4 +344,8 @@
   .stage:has(.intro-image:not(.intro-image--small), .qimg, .cover) :global(:not(img):is(h1, h2, p, .sub, .winner, .timer, .bar)) { position: relative; z-index: 1; }
   .stage:has(.intro-image:not(.intro-image--small), .qimg, .cover) :global(:is(h1, h2, p)) { background: #000a; color: #fff; backdrop-filter: blur(8px); border-radius: 0.8rem; padding: 0.2em 0.8em; margin: 0.15em auto; }
   .clip__video { width: 100%; height: 100%; object-fit: contain; }
+  /* The piano plays by itself while the notes sound */
+  .piano { display: flex; gap: 0.4vw; justify-content: center; }
+  .piano i { width: 3.6vw; height: 22vh; border-radius: 0 0 0.6vw 0.6vw; background: linear-gradient(#ddd, #fff); box-shadow: 0 1.2vh 0 #999, 0 2vh 3vh #0009; animation: press 2.38s ease-in-out infinite; }
+  @keyframes press { 0%, 14%, 100% { transform: none; } 7% { transform: translateY(1.2vh); background: #ffd58a; } }
 </style>
