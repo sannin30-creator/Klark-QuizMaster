@@ -66,7 +66,8 @@
   let teams = $state<{ id: string; name: string }[]>([{ id: v4(), name: "Команда 1" }, { id: v4(), name: "Команда 2" }]);
   // the old base themes are not offered any more, but a pack that already uses one still finds it
   const themes: VisualTheme[] = [...melodyTourThemes(), ...readSavedThemes()];
-  const knownThemes: VisualTheme[] = [...builtInThemes(), ...melodyTourThemes(), ...themes];
+  // read anew each time: a pack that was just opened may have brought its themes
+  const knownThemes = (): VisualTheme[] => [...builtInThemes(), ...melodyTourThemes(), ...readSavedThemes()];
   let themeId = $state(AUTO_TOUR_THEME);
 
   // ---- режим концерта и сценарий -----------------------------------------------------------------------------------
@@ -355,7 +356,7 @@
     const problem = setupProblem();
     if (problem || !pack) { errorDialog("Нельзя начать игру", problem ?? ""); return; }
     try {
-      const chosen = knownThemes.find((theme) => theme.id === themeId) ?? null;
+      const chosen = knownThemes().find((theme) => theme.id === themeId) ?? null;
       projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null;
       appliedThemeId = themeId;
       themeDirty = true;
@@ -856,7 +857,7 @@
     const wanted = state.extra?.themeId || (themeId === AUTO_TOUR_THEME ? tourThemeId(state.extra?.mechanic) : themeId);
     if (wanted === appliedThemeId) return;
     appliedThemeId = wanted;
-    const chosen = knownThemes.find((theme) => theme.id === wanted) ?? null;
+    const chosen = knownThemes().find((theme) => theme.id === wanted) ?? null;
     try { projectorTheme = chosen ? normalizeTheme(await prepareThemeForGame(chosen)) : null; } catch { projectorTheme = null; }
     themeDirty = true;
     broadcast();

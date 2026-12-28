@@ -1,3 +1,4 @@
+import { hydrateThemeAssets, readSavedThemes, writeSavedThemesWithAssets, type VisualTheme } from "$lib/visualTheme";
 // v1.15: pack of the game "Угадай мелодию" with rounds (туры). A pack is a list of rounds; every round has its own mechanic,
 // its own settings (title, intro, picture, background music, theme) and its own questions. Questions of some mechanics are
 // split into groups (categories of the board, sets of the players). The pack is saved into the same .quizler container,
@@ -343,6 +344,10 @@ export async function createMelodyBlobV2(pack: MelodyPackV2, images: StoredImage
     media: usedMedia.map((item) => ({ uuid: item.uuid, name: item.name, size: item.size, type: item.mime || item.blob.type || "audio/mpeg", kind: item.kind }))
   };
   files["melody.json"] = strToU8(JSON.stringify(output));
+  // the author's own themes of the tours travel inside the pack, with their backgrounds and fonts
+  const wanted = new Set(pack.rounds.map((round) => round.theme_id).filter(Boolean));
+  const own = readSavedThemes().filter((theme) => wanted.has(theme.id));
+  if (own.length) files["themes.json"] = strToU8(JSON.stringify(await Promise.all(own.map(hydrateThemeAssets))));
   tick();
   // The audio is already compressed: the container stores it as it is.
   const zipped = zipSync(files, { level: 0 });
@@ -393,6 +398,17 @@ export async function readMelodyArchive(file: Blob): Promise<MelodyPackV2> {
         pack = migrateV1(v1 as MelodyPack);
       }
     } catch (error) { throw new Error(`Описание пака повреждено: ${error instanceof Error ? error.message : String(error)}`); }
+
+    if (archive["themes.json"]) {
+      try {
+        const packed = JSON.parse(new TextDecoder().decode(archive["themes.json"])) as VisualTheme[];
+        const saved = readSavedThemes();
+        const known = new Set(saved.map((theme) => theme.id));
+        // a theme that is already on this computer is left as it is
+        const added = packed.filter((theme) => theme?.id && !known.has(theme.id));
+        if (added.length) await writeSavedThemesWithAssets([...saved, ...added]);
+      } catch (error) { console.warn("Темы из пака не загружены", error); }
+    }
 
     const loadedImages: StoredImage[] = [];
     for (const item of imageList) {

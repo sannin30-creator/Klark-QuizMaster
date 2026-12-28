@@ -53,7 +53,28 @@
 
   const concert = $derived((state as (MelodyProjectorState & { concert?: (ConcertPayload & { paused: boolean }) | null }) | null)?.concert ?? null);
   const splash = $derived((state as (MelodyProjectorState & { splashUrl?: string | null }) | null)?.splashUrl ?? null);
-  const musicOn = $derived(!preview && !concert && (!state || state.phase === "lobby"));
+  let operatorPlays = $state(false);
+  $effect(() => {
+    const channel = new BroadcastChannel("klark-quizmaster-music");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    channel.onmessage = (event) => {
+      if (event.data !== "playing") return;
+      operatorPlays = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => (operatorPlays = false), 1600);
+    };
+    return () => { clearTimeout(timer); channel.close(); };
+  });
+  const ownTrack = $derived(!!(state as { menuTrackUrl?: string } | null)?.menuTrackUrl);
+  // the melody of the pack is more important than the program's own: the operator window stops its one
+  const musicOn = $derived(!preview && !concert && (ownTrack || !operatorPlays) && (!state || state.phase === "lobby"));
+  $effect(() => {
+    if (!musicOn || !ownTrack) return;
+    const channel = new BroadcastChannel("klark-quizmaster-music");
+    channel.postMessage("own");
+    const timer = setInterval(() => channel.postMessage("own"), 500);
+    return () => { clearInterval(timer); channel.close(); };
+  });
   $effect(() => {
     if (!music) return;
     music.volume = Math.max(0, Math.min(1, 0.55 * gameVolume));
