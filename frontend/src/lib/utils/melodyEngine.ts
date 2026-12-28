@@ -159,6 +159,15 @@ export class MelodyEngine {
   }
 
   /** The operator judges the answer of the team that pressed first. */
+  /** After the time is over the operator can still name the team that answered first. */
+  award(teamId: string) {
+    const team = this._teams.find((item) => item.id === teamId);
+    if (this._phase !== "reveal" || !team) return;
+    team.out = false;
+    this._buzzed = teamId;
+    this._phase = "answering";
+    this.judge(true);
+  }
   judge(correct: boolean) {
     if (this._phase !== "answering" || !this._buzzed) return;
     const team = this._teams.find((item) => item.id === this._buzzed);

@@ -98,7 +98,7 @@
 </script>
 
 <main class="projector" class:theme-active={!!theme} data-tour={tourOfTheme(theme)} style={themeCss(painted, themeKind)}>
-  {#if background.startsWith("data:video/")}<video class="theme-video" autoplay muted loop playsinline src={background}></video>{/if}
+  {#key background}{#if background.startsWith("data:video/")}<video class="theme-video" autoplay muted loop playsinline src={background}></video>{/if}{/key}
   <audio bind:this={music} src={(state as { menuTrackUrl?: string } | null)?.menuTrackUrl ?? "/media/Colorful-Flowers(chosic.com).mp3"} loop preload="auto" aria-hidden="true"></audio>
   {#if screen?.decorations?.length}
     <div class="theme-decorations" aria-hidden="true">
@@ -229,7 +229,7 @@
         <div class="buzz buzz--pause">⏸ Пауза</div>
       {/if}
     {:else if state.phase === "reveal" && (state as { answerHidden?: boolean }).answerHidden}
-      {#if state.reveal?.coverUrl}<img class="cover" src={state.reveal.coverUrl} alt="" />{:else}<h1>Ответ скоро…</h1>{/if}
+      <h1>Ответ скоро…</h1>
     {:else if state.phase === "reveal" && state.reveal}
       <p class="kicker">{state.rounds ? `${state.rounds.roundName.toUpperCase()} · ВОПРОС ${state.rounds.questionIndex + 1} ИЗ ${state.rounds.questionCount}` : `МЕЛОДИЯ ${state.round + 1} ИЗ ${state.total}`}</p>
       <div class="reveal">
@@ -248,7 +248,7 @@
             <Lottie name="confetti" />
             <div class="winner">✅ <b>{state.result.teamName}</b> +{state.result.points}</div>
           {:else}
-            {#if state.result?.kind !== "skipped"}<div class="winner winner--none">Никто не угадал</div>{/if}
+            <div class="winner winner--none">Никто не угадал</div>
           {/if}
         </div>
       </div>

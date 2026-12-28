@@ -389,9 +389,19 @@
 
   // ---- game actions ------------------------------------------------------------------------------------------------
 
+  let soundStep = "";
   function refresh() {
     if (!engine) return;
     const next = engine.snapshot();
+    if (next.phase !== soundStep) {
+      soundStep = next.phase;
+      if (next.phase !== "playing" && next.phase !== "answering") {
+        if (answerTimer) { clearTimeout(answerTimer); answerTimer = null; }
+        if (next.phase !== "ready") stopAudio();
+        // the pictures of the answer are ready only now: send the screen once more
+        if (next.phase === "reveal") queueMicrotask(broadcast);
+      }
+    }
     prepareRoundImages(next);
     void syncTheme(next);
     syncNotes(next);
@@ -488,6 +498,12 @@
   // The answer reaches the projector only when the operator says so
   let answerShown = $state(false);
   let answerTimer: ReturnType<typeof setTimeout> | null = null;
+  function award(teamId: string) {
+    if (!engine) return;
+    remember();
+    engine.award(teamId);
+    refresh();
+  }
   function showAnswer() {
     if (!view || view.phase !== "reveal" || answerTimer) return;
     const extra = view.extra;
@@ -510,14 +526,11 @@
     event.preventDefault();
     stopTurn();
   }
-  // the author of the evening can add a melody of their own for the start screen
-  let menuTrackUrl = $state<string | null>(null);
-  function chooseMenuTrack(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0];
-    if (menuTrackUrl) URL.revokeObjectURL(menuTrackUrl);
-    menuTrackUrl = file ? URL.createObjectURL(file) : null;
-    broadcast();
-  }
+  // the melody of the start screen is chosen by the author in the settings of the pack
+  const menuTrackUrl = $derived.by(() => {
+    const media = $mediaStore.find((item) => item.uuid === pack.menu_music);
+    return media ? URL.createObjectURL(media.blob) : null;
+  });
   function goStep() {
     remember();
     if (undoState) past = [...past, undoState];
@@ -604,6 +617,7 @@
   // ---- sound (it plays in the operator window) -----------------------------------------------------------------------
 
   function stopAudio() {
+    reverseToken++; // a recording that is still being turned round is dropped
     if (audio) { audio.pause(); audio.src = ""; audio = null; }
     if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
     videoUrl = null;
@@ -1054,7 +1068,6 @@
 
 </div><div class="panel">
       <h2>Оформление</h2>
-        <label class="field"><span>Мелодия заставки на проекторе (необязательно)</span><input type="file" accept="audio/*" onchange={chooseMenuTrack} /></label>
       <label class="check"><input type="checkbox" bind:checked={autoNext} /> После показа ответа переходить к следующей мелодии автоматически</label>
       {#if useRounds && concertBlocks().length > 1}
         <label class="check"><input type="checkbox" bind:checked={intermediateOn} /> Показывать промежуточные результаты (таблицу баллов)</label>
@@ -1237,6 +1250,10 @@
           <p>{view.song?.artist}{view.song?.year ? ` · ${view.song.year}` : ""}</p>
           {#if view.extra?.fullText}<p>{view.extra.fullText}</p>{/if}
           {#if view.extra?.comment}<p class="hint">📝 Заметка ведущему: {view.extra.comment}</p>{/if}
+            {#if view.result?.kind !== "correct"}
+              <p class="hint">Кто ответил правильно? Если никто, просто покажите ответ.</p>
+              <div class="row">{#each view.teams as team (team.id)}<button class="btn" type="button" onclick={() => award(team.id)}>✅ {team.name}</button>{/each}</div>
+            {/if}
             {#if !answerShown}<button class="btn btn--primary big" onclick={showAnswer}>📢 Показать ответ на проекторе</button>{/if}
           <p>{#if view.result?.kind === "correct"}✅ Угадала команда «{view.teams.find((team) => team.id === view.result?.teamId)?.name}»: +{view.result.points}{#if !view.extra} (бонус за скорость {view.result.speedBonus}, за серию {view.result.streakBonus}){/if}{:else if view.result?.kind === "skipped"}Мелодия пропущена{:else}Никто не угадал{/if}</p>
           <button class="btn btn--primary big" onclick={() => { undoState = null; next(); }}>{view.round + 1 >= view.total ? "🏁 К итогам" : view.extra ? "Дальше →" : "Следующая мелодия →"}{autoNext ? ` (${revealLeft})` : ""}</button>
@@ -1262,7 +1279,7 @@
               <span class="name">{team.name}</span>
               {#if team.out}<small>выбыла из этой мелодии</small>{/if}
             </button>
-            <div class="score"><button class="mini" onclick={() => adjust(team.id, -1)}>−</button><b>{team.score}</b><button class="mini" onclick={() => adjust(team.id, 1)}>＋</button>{#if phones}<button class="mini" onclick={() => kick(Number(team.id))} title="Удалить игрока">✕</button>{/if}</div>
+            {#if phones}<button class="mini" onclick={() => kick(Number(team.id))} title="Удалить игрока">✕</button>{/if}
           </div>
         {/each}
       </div>

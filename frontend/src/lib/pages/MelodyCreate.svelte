@@ -333,6 +333,15 @@
 
   onMount(() => autosave("melody", melodyPackV2, (pack) => !pack.rounds.length && !pack.name.trim(), (pack) => melodyPackV2.set(pack)));
 
+  function chooseMenuMusic(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    const mime = file.type.startsWith("audio/") ? file.type : "audio/mpeg";
+    const item = { uuid: crypto.randomUUID(), name: file.name, size: file.size, mime, kind: "audio" as const, blob: new Blob([file], { type: mime }) };
+    mediaStore.update((store) => [...store, item]);
+    $melodyPackV2.menu_music = item.uuid;
+  }
+
   let previewId = $state<string | null>(null);
 
   function copyItem(round: MelodyRound, item: MelodyItem) {
@@ -853,6 +862,8 @@
     <label class="field"><span class="fname">Максимум вопросов в игре <HelpTooltip id="melody-max-questions" text={`Не больше ${MAX_QUESTIONS}. Считаются все вопросы всех туров.`} /></span>
       <input class="input num" type="number" min="1" max={MAX_QUESTIONS} bind:value={$melodyPackV2.max_questions} onchange={normalizeGameSettings} />
     </label>
+        <label class="field"><span>Фоновая мелодия заставки на проекторе</span><input type="file" accept="audio/*" onchange={chooseMenuMusic} /></label>
+        {#if $melodyPackV2.menu_music}<button class="btn" type="button" onclick={() => ($melodyPackV2.menu_music = "")}>Убрать мелодию «{$mediaStore.find((item) => item.uuid === $melodyPackV2.menu_music)?.name ?? "файл"}»</button>{/if}
     <label class="field"><span class="fname">Фильтрация имён игроков <HelpTooltip id="melody-name-filtering" text="Как в викторине: отсекает нежелательные имена участников." /></span>
       <select class="input" bind:value={$melodyPackV2.filtering}>
         {#each Object.values(NameFiltering) as value (value)}

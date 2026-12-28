@@ -51,6 +51,7 @@ export interface MelodyPackV2 {
   author_nick: string;
   max_players: number;
   max_questions: number;
+  menu_music?: string;
   filtering: NameFiltering;
   /** uuid of the picture shown as the opening screen of the game */
   start_image?: string | null;
@@ -111,6 +112,7 @@ export function collectUsed(pack: MelodyPackV2): { media: Set<string>; images: S
   const media = new Set<string>();
   const images = new Set<string>();
   if (pack.start_image) images.add(pack.start_image);
+  if (pack.menu_music) media.add(pack.menu_music);
   for (const round of pack.rounds) {
     if (round.background_audio) media.add(round.background_audio);
     if (round.intro_image) images.add(round.intro_image);
@@ -273,6 +275,7 @@ export function toLegacyPack(pack: MelodyPackV2): { pack: MelodyPack; skipped: s
   }
   legacy.songs = songs;
   legacy.rounds = Math.max(1, Math.min(legacy.rounds, songs.length || 1));
+  legacy.menu_music = pack.menu_music;
   return { pack: legacy, skipped };
 }
 
@@ -301,6 +304,7 @@ const fileSchemaV2 = z.object({
   description: z.string().default(""),
   author_nick: z.string().default(""),
   max_players: z.number().int().min(MIN_MAX_PLAYERS).max(MAX_MAX_PLAYERS).default(DEFAULT_MAX_PLAYERS),
+  menu_music: z.string().optional(),
   max_questions: z.number().int().min(MIN_MAX_QUESTIONS).max(MELODY_MAX_QUESTIONS).default(DEFAULT_MAX_QUESTIONS),
   filtering: z.string().default(NameFiltering.Medium),
   start_image: z.string().nullable().default(null),
@@ -374,7 +378,7 @@ export async function readMelodyArchive(file: Blob): Promise<MelodyPackV2> {
         mediaList = parsed.media;
         pack = {
           name: parsed.name, description: parsed.description, author_nick: parsed.author_nick, max_players: parsed.max_players,
-          max_questions: parsed.max_questions,
+          max_questions: parsed.max_questions, menu_music: parsed.menu_music,
           start_image: parsed.start_image,
           filtering: (Object.values(NameFiltering) as string[]).includes(parsed.filtering) ? (parsed.filtering as NameFiltering) : NameFiltering.Medium,
           rounds: parsed.rounds as MelodyRound[]

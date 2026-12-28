@@ -1,7 +1,10 @@
 /** Shrinks what stands on the projector until all of it is on the screen. Full-screen pictures are not touched. */
 export function fitStage(stage: HTMLElement) {
   let frame = 0;
-  const parts = () => [...stage.children].filter((child): child is HTMLElement => child instanceof HTMLElement && getComputedStyle(child).position !== "fixed");
+  const parts = (node: Element = stage): HTMLElement[] => [...node.children].flatMap((child) => {
+    if (!(child instanceof HTMLElement) || getComputedStyle(child).position === "fixed") return [];
+    return child.querySelector("img.cover, img.qimg, img.intro-image") ? parts(child) : [child];
+  });
   function fit() {
     frame = 0;
     const list = parts();

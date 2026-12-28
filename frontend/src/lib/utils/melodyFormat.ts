@@ -34,6 +34,7 @@ export interface MelodySong {
 }
 
 export interface MelodyPack {
+  menu_music?: string;
   name: string;
   description: string;
   author_nick: string;
@@ -87,6 +88,7 @@ const songSchema = z.object({
 });
 
 const packSchema = z.object({
+  menu_music: z.string().optional(),
   name: z.string().default(""),
   description: z.string().default(""),
   author_nick: z.string().default(""),
