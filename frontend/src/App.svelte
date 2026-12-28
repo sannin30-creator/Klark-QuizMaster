@@ -84,8 +84,21 @@
     try { const ch = new BroadcastChannel("klark-quizmaster-online-game"); ch.postMessage(message); ch.close(); } catch {}
   }
 
+  const isProjectorWindow = new URLSearchParams(window.location.search).has("projector");
+
+  // While a background melody plays here, the projector window stays silent
+  $effect(() => {
+    if (isProjectorWindow) return;
+    const channel = new BroadcastChannel("klark-quizmaster-music");
+    const tell = () => { if ([...document.querySelectorAll("audio")].some((player) => player.loop && !player.paused)) channel.postMessage("playing"); };
+    document.addEventListener("play", tell, true);
+    channel.onmessage = (event) => { if (event.data === "own") stopMenuMusic(false); };
+    const timer = setInterval(tell, 500);
+    return () => { document.removeEventListener("play", tell, true); clearInterval(timer); channel.close(); };
+  });
+
   function startMenuMusic() {
-    if (!menuMusic) return;
+    if (!menuMusic || isProjectorWindow) return;
     menuMusic.loop = true;
     // Menu music keeps its designed base level (55%), but the operator
     // master volume slider applies to it as well.
