@@ -15,7 +15,7 @@
 
   let { auto = false }: { auto?: boolean } = $props();
   onMount(() => {
-    if (!auto || checkedAtStart || !(window as any).__TAURI__) return;
+    if (!auto || checkedAtStart || !(window as any).__TAURI__ || window.location.search.includes("projector")) return;
     checkedAtStart = true;
     void check(true);
   });
